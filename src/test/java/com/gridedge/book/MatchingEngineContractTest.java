@@ -4,6 +4,10 @@ import static com.gridedge.book.TestOrders.INSTRUMENT_ID;
 import static com.gridedge.book.TestOrders.buy;
 import static com.gridedge.book.TestOrders.sell;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.gridedge.domain.IdGenerator;
@@ -144,5 +148,93 @@ abstract class MatchingEngineContractTest {
         engine.submit(buy(3, 5_000, 2));
 
         assertEquals(List.of(1L, 2L), events.trades.stream().map(Trade::tradeId).toList());
+    }
+
+    @Test
+    void cancelRemovesTheOrderAndItsEmptyLevel() {
+        Order buy = buy(1, 4_990, 5);
+        engine.submit(buy);
+        engine.submit(buy(2, 4_980, 5));
+
+        assertSame(buy, engine.cancel(1));
+
+        assertEquals(List.of(buy), events.canceled);
+        assertFalse(book.contains(1));
+        assertEquals(4_980, book.bestBid());
+        assertEquals(1, book.levelCount(Side.BUY));
+    }
+
+    @Test
+    void cancelledOrdersNoLongerTrade() {
+        engine.submit(sell(1, 5_000, 5));
+        engine.submit(sell(2, 5_000, 5));
+        engine.cancel(1);
+
+        engine.submit(buy(3, 5_000, 5));
+
+        assertEquals(2, events.trades.get(0).sellOrderId());
+        assertTrue(book.isEmpty());
+    }
+
+    @Test
+    void cancelInTheMiddleOfTheQueueKeepsFifoForTheOthers() {
+        engine.submit(sell(1, 5_000, 1));
+        engine.submit(sell(2, 5_000, 1));
+        engine.submit(sell(3, 5_000, 1));
+        engine.cancel(2);
+
+        engine.submit(buy(4, 5_000, 2));
+
+        assertEquals(List.of(1L, 3L), events.trades.stream().map(Trade::sellOrderId).toList());
+    }
+
+    @Test
+    void cancellingAnUnknownOrderReturnsNull() {
+        assertNull(engine.cancel(42));
+        assertTrue(events.canceled.isEmpty());
+    }
+
+    @Test
+    void modifyLosesTimePriority() {
+        engine.submit(sell(1, 5_000, 5));
+        engine.submit(sell(2, 5_000, 5));
+
+        // Same price, smaller size - but as cancel + new order it goes to the back of the queue.
+        assertTrue(engine.modify(1, sell(3, 5_000, 4)));
+        engine.submit(buy(4, 5_000, 5));
+
+        assertEquals(2, events.trades.get(0).sellOrderId());
+        assertEquals(4, book.quantityAt(Side.SELL, 5_000));
+        assertEquals(3, book.bestOrder(Side.SELL).orderId());
+    }
+
+    @Test
+    void modifyToACrossingPriceTradesImmediately() {
+        engine.submit(buy(1, 4_990, 5));
+        engine.submit(sell(2, 5_010, 5));
+
+        engine.modify(2, sell(3, 4_990, 5));
+
+        assertEquals(1, events.trades.size());
+        assertEquals(4_990, events.trades.get(0).priceTicks());
+        assertTrue(book.isEmpty());
+    }
+
+    @Test
+    void modifyOfAnUnknownOrderChangesNothing() {
+        engine.submit(sell(1, 5_000, 5));
+
+        assertFalse(engine.modify(42, sell(3, 5_010, 5)));
+
+        assertEquals(1, book.orderCount());
+        assertEquals(5_000, book.bestAsk());
+    }
+
+    @Test
+    void modifyCannotChangeTheSide() {
+        engine.submit(sell(1, 5_000, 5));
+
+        assertThrows(IllegalArgumentException.class, () -> engine.modify(1, buy(2, 4_000, 5)));
+        assertTrue(book.contains(1));
     }
 }

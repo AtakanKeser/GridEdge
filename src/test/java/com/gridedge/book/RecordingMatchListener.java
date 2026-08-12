@@ -10,6 +10,7 @@ final class RecordingMatchListener implements MatchListener {
 
     final List<Trade> trades = new ArrayList<>();
     final List<Order> added = new ArrayList<>();
+    final List<Order> canceled = new ArrayList<>();
 
     @Override
     public void onTrade(Trade trade, Order aggressor, Order resting) {
@@ -19,5 +20,10 @@ final class RecordingMatchListener implements MatchListener {
     @Override
     public void onOrderAdded(Order order) {
         added.add(order);
+    }
+
+    @Override
+    public void onOrderCanceled(Order order) {
+        canceled.add(order);
     }
 }
