@@ -73,6 +73,31 @@ public final class MatchingEngine {
         return canceled;
     }
 
+    /**
+     * Modifies a resting order as "cancel + new order": the original leaves the book and the
+     * replacement is matched like any incoming order. The replacement therefore loses the time
+     * priority of the original and trades immediately if its new price crosses the book.
+     *
+     * @return {@code false} if no order with {@code orderId} is resting; nothing changes then
+     * @throws IllegalArgumentException if the replacement changes the side or the owner, or is invalid
+     */
+    public boolean modify(long orderId, Order replacement) {
+        Order original = book.find(orderId);
+        if (original == null) {
+            return false;
+        }
+        if (replacement.side() != original.side() || replacement.traderId() != original.traderId()) {
+            throw new IllegalArgumentException("a modify cannot change the side or the owner of " + original);
+        }
+        validate(replacement);
+        if (replacement.orderId() != orderId && book.contains(replacement.orderId())) {
+            throw new IllegalArgumentException("duplicate order id " + replacement.orderId());
+        }
+        cancel(orderId);
+        submit(replacement);
+        return true;
+    }
+
     private void match(Order incoming) {
         Side restingSide = incoming.side().opposite();
         while (!incoming.isFilled()) {
