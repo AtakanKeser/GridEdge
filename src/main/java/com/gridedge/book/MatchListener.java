@@ -22,4 +22,8 @@ public interface MatchListener {
     /** The unfilled part of an incoming order now rests in the book. */
     default void onOrderAdded(Order order) {
     }
+
+    /** A resting order was cancelled and has left the book. */
+    default void onOrderCanceled(Order order) {
+    }
 }
