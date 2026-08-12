@@ -49,11 +49,28 @@ public final class MatchingEngine {
      */
     public void submit(Order order) {
         validate(order);
+        if (book.contains(order.orderId())) {
+            throw new IllegalArgumentException("duplicate order id " + order.orderId());
+        }
         match(order);
         if (!order.isFilled()) {
             book.add(order);
             listener.onOrderAdded(order);
         }
+    }
+
+    /**
+     * Cancels a resting order. The order id index finds the order in O(1), its node is unlinked from
+     * the price level in O(1) and the level disappears from the book once it is empty.
+     *
+     * @return the cancelled order, or {@code null} if no order with this id is resting
+     */
+    public Order cancel(long orderId) {
+        Order canceled = book.remove(orderId);
+        if (canceled != null) {
+            listener.onOrderCanceled(canceled);
+        }
+        return canceled;
     }
 
     private void match(Order incoming) {
@@ -88,9 +105,6 @@ public final class MatchingEngine {
         }
         if (order.remainingQuantity() != order.quantity()) {
             throw new IllegalArgumentException("only new, unfilled orders can be submitted: " + order);
-        }
-        if (book.contains(order.orderId())) {
-            throw new IllegalArgumentException("duplicate order id " + order.orderId());
         }
     }
 }
