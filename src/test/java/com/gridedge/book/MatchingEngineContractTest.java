@@ -273,4 +273,70 @@ abstract class MatchingEngineContractTest {
 
         assertThrows(IllegalArgumentException.class, () -> engine.submit(used));
     }
+
+    @Test
+    void matchesNegativeElectricityPrices() {
+        // Too much wind: sellers pay to get rid of power. The lowest (most negative) ask is the best.
+        engine.submit(sell(1, Prices.toTicks("-5.00"), 5));
+        engine.submit(sell(2, Prices.toTicks("-10.00"), 5));
+
+        engine.submit(buy(3, Prices.toTicks("-4.00"), 8));
+
+        assertEquals(List.of(-1_000L, -500L), events.trades.stream().map(Trade::priceTicks).toList());
+        assertEquals(List.of(5L, 3L), events.trades.stream().map(Trade::quantity).toList());
+        assertEquals(-500, book.bestAsk());
+        assertEquals(2, book.quantityAt(Side.SELL, -500));
+    }
+
+    @Test
+    void highestNegativeBidIsTheBestBid() {
+        engine.submit(buy(1, Prices.toTicks("-3.00"), 5));
+        engine.submit(buy(2, Prices.toTicks("-1.00"), 5));
+
+        engine.submit(sell(3, Prices.toTicks("-2.00"), 5));
+
+        assertEquals(2, events.trades.get(0).buyOrderId());
+        assertEquals(-100, events.trades.get(0).priceTicks());
+        assertEquals(-300, book.bestBid());
+    }
+
+    @Test
+    void negativeBidDoesNotCrossAPositiveAsk() {
+        engine.submit(sell(1, 100, 5));
+
+        engine.submit(buy(2, -100, 5));
+
+        assertTrue(events.trades.isEmpty());
+        assertEquals(-100, book.bestBid());
+        assertEquals(100, book.bestAsk());
+    }
+
+    @Test
+    void ordersIntoAnEmptyBookSimplyRest() {
+        engine.submit(buy(1, 4_990, 5));
+
+        assertTrue(events.trades.isEmpty());
+        assertEquals(4_990, book.bestBid());
+        assertEquals(Prices.NO_PRICE, book.bestAsk());
+
+        engine.cancel(1);
+        engine.submit(sell(2, 5_010, 5));
+
+        assertTrue(events.trades.isEmpty());
+        assertEquals(Prices.NO_PRICE, book.bestBid());
+        assertEquals(5_010, book.bestAsk());
+    }
+
+    @Test
+    void sweepingTheWholeSideLeavesItEmpty() {
+        engine.submit(sell(1, 5_000, 2));
+        engine.submit(sell(2, 5_010, 2));
+
+        engine.submit(buy(3, 6_000, 10));
+
+        assertEquals(Prices.NO_PRICE, book.bestAsk());
+        assertEquals(0, book.levelCount(Side.SELL));
+        assertEquals(6_000, book.bestBid());
+        assertEquals(6, book.quantityAt(Side.BUY, 6_000));
+    }
 }
