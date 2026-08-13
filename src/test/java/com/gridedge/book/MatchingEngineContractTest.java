@@ -237,4 +237,40 @@ abstract class MatchingEngineContractTest {
         assertThrows(IllegalArgumentException.class, () -> engine.modify(1, buy(2, 4_000, 5)));
         assertTrue(book.contains(1));
     }
+
+    @Test
+    void rejectsDuplicateOrderIdsBeforeMatching() {
+        engine.submit(sell(1, 5_000, 5));
+
+        // Id 1 is already resting; the crossing BUY must be refused without trading.
+        assertThrows(IllegalArgumentException.class, () -> engine.submit(buy(1, 5_000, 5)));
+
+        assertTrue(events.trades.isEmpty());
+        assertEquals(5, book.quantityAt(Side.SELL, 5_000));
+    }
+
+    @Test
+    void rejectsZeroAndNegativeQuantities() {
+        assertThrows(IllegalArgumentException.class, () -> engine.submit(buy(1, 5_000, 0)));
+        assertThrows(IllegalArgumentException.class, () -> engine.submit(sell(2, 5_000, -5)));
+
+        assertTrue(book.isEmpty());
+        assertTrue(events.added.isEmpty());
+    }
+
+    @Test
+    void rejectsOrdersForAnotherInstrument() {
+        Order foreign = new Order(1, 7, 1, INSTRUMENT_ID + 1, Side.BUY, 5_000, 5);
+
+        assertThrows(IllegalArgumentException.class, () -> engine.submit(foreign));
+        assertTrue(book.isEmpty());
+    }
+
+    @Test
+    void rejectsOrdersThatAlreadyTraded() {
+        Order used = buy(1, 5_000, 5);
+        used.fill(2);
+
+        assertThrows(IllegalArgumentException.class, () -> engine.submit(used));
+    }
 }
