@@ -52,6 +52,7 @@ public final class MatchingEngine {
         if (book.contains(order.orderId())) {
             throw new IllegalArgumentException("duplicate order id " + order.orderId());
         }
+        listener.onOrderAccepted(order);
         match(order);
         if (!order.isFilled()) {
             book.add(order);

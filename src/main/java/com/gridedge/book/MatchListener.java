@@ -15,6 +15,10 @@ public interface MatchListener {
     MatchListener NONE = new MatchListener() {
     };
 
+    /** The engine validated an incoming order and is about to match it. */
+    default void onOrderAccepted(Order order) {
+    }
+
     /** An incoming order traded with a resting order. Both orders already include this fill. */
     default void onTrade(Trade trade, Order aggressor, Order resting) {
     }
