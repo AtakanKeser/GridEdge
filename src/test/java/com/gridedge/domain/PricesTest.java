@@ -1,7 +1,9 @@
 package com.gridedge.domain;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
@@ -39,5 +41,14 @@ class PricesTest {
         for (long ticks : new long[] {-50_000, -1, 0, 1, 4_980, 400_000}) {
             assertEquals(ticks, Prices.toTicks(Prices.format(ticks)));
         }
+    }
+
+    @Test
+    void exchangeLimitsIncludeNegativePrices() {
+        assertTrue(Prices.isWithinExchangeLimits(Prices.toTicks("-500.00")));
+        assertTrue(Prices.isWithinExchangeLimits(Prices.toTicks("-12.34")));
+        assertTrue(Prices.isWithinExchangeLimits(Prices.toTicks("4000.00")));
+        assertFalse(Prices.isWithinExchangeLimits(Prices.toTicks("-500.01")));
+        assertFalse(Prices.isWithinExchangeLimits(Prices.toTicks("4000.01")));
     }
 }

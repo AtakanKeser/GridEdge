@@ -21,6 +21,12 @@ public final class Prices {
      */
     public static final long NO_PRICE = Long.MIN_VALUE;
 
+    /** Lowest price the exchange accepts: -€500.00/MWh (the European day-ahead auction floor). */
+    public static final long MIN_PRICE_TICKS = -50_000;
+
+    /** Highest price the exchange accepts: €4,000.00/MWh (the European day-ahead auction cap). */
+    public static final long MAX_PRICE_TICKS = 400_000;
+
     private Prices() {
     }
 
@@ -32,6 +38,11 @@ public final class Prices {
     public static long toTicks(String euros) {
         // movePointRight(2) turns euros into cents; longValueExact rejects sub-cent precision.
         return new BigDecimal(euros).movePointRight(2).longValueExact();
+    }
+
+    /** Returns true if the exchange accepts orders at this price. */
+    public static boolean isWithinExchangeLimits(long priceTicks) {
+        return priceTicks >= MIN_PRICE_TICKS && priceTicks <= MAX_PRICE_TICKS;
     }
 
     /** Formats ticks as a euro amount with two decimals, e.g. 5023 becomes "50.23". */
