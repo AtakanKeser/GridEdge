@@ -1,0 +1,231 @@
+package com.gridedge.exchange;
+
+import com.gridedge.book.MatchListener;
+import com.gridedge.book.MatchingEngine;
+import com.gridedge.book.OrderBook;
+import com.gridedge.book.TreeMapOrderBook;
+import com.gridedge.domain.ExecutionReport;
+import com.gridedge.domain.IdGenerator;
+import com.gridedge.domain.Instrument;
+import com.gridedge.domain.Order;
+import com.gridedge.domain.Prices;
+import com.gridedge.domain.RejectReason;
+import com.gridedge.domain.Side;
+import com.gridedge.domain.Trade;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.Supplier;
+
+/**
+ * A simulated power exchange.
+ *
+ * <p>For every request it:
+ * <ol>
+ *   <li>validates the request and rejects it with a reason if something is wrong;</li>
+ *   <li>assigns an exchange order id to new orders;</li>
+ *   <li>runs the matching engine of the instrument;</li>
+ *   <li>sends ACK / REJECT / PARTIAL_FILL / FILL / CANCELED reports to the owners of the orders.</li>
+ * </ol>
+ * Every instrument has its own order book, matching engine and id ranges.
+ *
+ * <p>The exchange is single-threaded. It must not be called again from inside one of its own
+ * callbacks: a listener that wants to react with a new request has to queue it and submit it once
+ * the current request is finished.
+ */
+public final class SimulatedExchange {
+
+    private final Supplier<OrderBook> bookFactory;
+    private final Map<Integer, InstrumentState> instruments = new HashMap<>();
+    private final Map<Integer, ExecutionListener> sessions = new HashMap<>();
+    private boolean processing; // true while a request is being handled
+
+    public SimulatedExchange() {
+        this(TreeMapOrderBook::new);
+    }
+
+    public SimulatedExchange(Supplier<OrderBook> bookFactory) {
+        this.bookFactory = Objects.requireNonNull(bookFactory, "bookFactory");
+    }
+
+    /** Lists an instrument for trading, starting with an empty order book. */
+    public void addInstrument(Instrument instrument) {
+        if (instruments.containsKey(instrument.id())) {
+            throw new IllegalArgumentException("instrument already listed: " + instrument);
+        }
+        instruments.put(instrument.id(), new InstrumentState(instrument, bookFactory.get()));
+    }
+
+    /**
+     * Connects a trader. Every execution report about its orders is delivered to {@code listener};
+     * reports for traders that are not connected are dropped.
+     */
+    public void connect(int traderId, ExecutionListener listener) {
+        sessions.put(traderId, Objects.requireNonNull(listener, "listener"));
+    }
+
+    /** Processes one request completely, including every resulting trade and report. */
+    public void submit(OrderRequest request) {
+        if (processing) {
+            throw new IllegalStateException("submit() called from inside an exchange callback; queue the request instead");
+        }
+        processing = true;
+        try {
+            switch (request) {
+                case NewOrderRequest newOrder -> handleNewOrder(newOrder);
+                case CancelRequest cancel -> handleCancel(cancel);
+                case ModifyRequest modify -> handleModify(modify);
+            }
+        } finally {
+            processing = false;
+        }
+    }
+
+    /** The order book of an instrument (read it, never change it from outside). */
+    public OrderBook book(int instrumentId) {
+        return state(instrumentId).engine.book();
+    }
+
+    private InstrumentState state(int instrumentId) {
+        InstrumentState state = instruments.get(instrumentId);
+        if (state == null) {
+            throw new IllegalArgumentException("unknown instrument " + instrumentId);
+        }
+        return state;
+    }
+
+    private void handleNewOrder(NewOrderRequest request) {
+        InstrumentState state = instruments.get(request.instrumentId());
+        RejectReason reason = validateNewOrder(state, request);
+        if (reason != RejectReason.NONE) {
+            reject(request, request.side(), request.priceTicks(), reason);
+            return;
+        }
+        Order order = new Order(state.orderIds.next(), request.traderId(), request.clientOrderId(),
+                request.instrumentId(), request.side(), request.priceTicks(), request.quantity());
+        state.engine.submit(order);
+    }
+
+    private static RejectReason validateNewOrder(InstrumentState state, NewOrderRequest request) {
+        if (state == null) {
+            return RejectReason.UNKNOWN_INSTRUMENT;
+        }
+        if (request.quantity() <= 0) {
+            return RejectReason.INVALID_QUANTITY;
+        }
+        if (!Prices.isWithinExchangeLimits(request.priceTicks())) {
+            return RejectReason.PRICE_OUT_OF_BOUNDS;
+        }
+        if (state.liveOrder(request.traderId(), request.clientOrderId()) != null) {
+            return RejectReason.DUPLICATE_CLIENT_ORDER_ID;
+        }
+        return RejectReason.NONE;
+    }
+
+    private void handleCancel(CancelRequest request) {
+        InstrumentState state = instruments.get(request.instrumentId());
+        if (state == null) {
+            reject(request, null, 0, RejectReason.UNKNOWN_INSTRUMENT);
+            return;
+        }
+        Order order = state.liveOrder(request.traderId(), request.clientOrderId());
+        if (order == null) {
+            // Unknown, or already filled or cancelled ("too late to cancel").
+            reject(request, null, 0, RejectReason.UNKNOWN_ORDER);
+            return;
+        }
+        state.engine.cancel(order.orderId());
+    }
+
+    private void handleModify(ModifyRequest request) {
+        InstrumentState state = instruments.get(request.instrumentId());
+        Order original = state == null ? null : state.liveOrder(request.traderId(), request.clientOrderId());
+        RejectReason reason = validateModify(state, original, request);
+        if (reason != RejectReason.NONE) {
+            reject(request, original == null ? null : original.side(), request.newPriceTicks(), reason);
+            return;
+        }
+        // Cancel + new order: same owner, side and client order id, but a new exchange order id.
+        // The new quantity is the new open quantity; whatever already traded stays traded.
+        Order replacement = new Order(state.orderIds.next(), original.traderId(), original.clientOrderId(),
+                original.instrumentId(), original.side(), request.newPriceTicks(), request.newQuantity());
+        state.engine.modify(original.orderId(), replacement);
+    }
+
+    private static RejectReason validateModify(InstrumentState state, Order original, ModifyRequest request) {
+        if (state == null) {
+            return RejectReason.UNKNOWN_INSTRUMENT;
+        }
+        if (original == null) {
+            return RejectReason.UNKNOWN_ORDER;
+        }
+        if (request.newQuantity() <= 0) {
+            return RejectReason.INVALID_QUANTITY;
+        }
+        if (!Prices.isWithinExchangeLimits(request.newPriceTicks())) {
+            return RejectReason.PRICE_OUT_OF_BOUNDS;
+        }
+        return RejectReason.NONE;
+    }
+
+    private void reject(OrderRequest request, Side side, long priceTicks, RejectReason reason) {
+        send(ExecutionReport.reject(request.traderId(), request.clientOrderId(), request.instrumentId(),
+                side, priceTicks, reason));
+    }
+
+    private void send(ExecutionReport report) {
+        ExecutionListener listener = sessions.get(report.traderId());
+        if (listener != null) {
+            listener.onExecutionReport(report);
+        }
+    }
+
+    /** Everything the exchange keeps for one instrument. It also receives the engine callbacks. */
+    private final class InstrumentState implements MatchListener {
+
+        final MatchingEngine engine;
+        final IdGenerator orderIds;
+        /** Live orders by (trader, client order id), so traders can cancel with their own ids. */
+        final Map<ClientOrderKey, Order> liveOrders = new HashMap<>();
+
+        InstrumentState(Instrument instrument, OrderBook book) {
+            this.orderIds = IdGenerator.forInstrument(instrument.id());
+            this.engine = new MatchingEngine(instrument.id(), book, IdGenerator.forInstrument(instrument.id()), this);
+        }
+
+        Order liveOrder(int traderId, long clientOrderId) {
+            return liveOrders.get(new ClientOrderKey(traderId, clientOrderId));
+        }
+
+        @Override
+        public void onOrderAccepted(Order order) {
+            liveOrders.put(ClientOrderKey.of(order), order);
+            send(ExecutionReport.ack(order));
+        }
+
+        @Override
+        public void onTrade(Trade trade, Order aggressor, Order resting) {
+            send(ExecutionReport.fill(aggressor, trade));
+            send(ExecutionReport.fill(resting, trade));
+            if (aggressor.isFilled()) {
+                liveOrders.remove(ClientOrderKey.of(aggressor));
+            }
+            if (resting.isFilled()) {
+                liveOrders.remove(ClientOrderKey.of(resting));
+            }
+        }
+
+        @Override
+        public void onOrderCanceled(Order order) {
+            liveOrders.remove(ClientOrderKey.of(order));
+            send(ExecutionReport.canceled(order));
+        }
+    }
+
+    private record ClientOrderKey(int traderId, long clientOrderId) {
+
+        static ClientOrderKey of(Order order) {
+            return new ClientOrderKey(order.traderId(), order.clientOrderId());
+        }
+    }
+}
