@@ -14,6 +14,7 @@ import com.gridedge.exchange.OrderRequest;
 import com.gridedge.exchange.SimulatedExchange;
 import com.gridedge.risk.KillSwitch;
 import com.gridedge.risk.MarketDataHealth;
+import com.gridedge.risk.PositionTracker;
 import com.gridedge.risk.RiskEngine;
 import com.gridedge.risk.RiskLimits;
 import com.gridedge.risk.RiskResult;
@@ -28,7 +29,7 @@ class OrderGatewayTest {
 
     private final List<OrderRequest> sent = new ArrayList<>();
     private final KillSwitch killSwitch = new KillSwitch();
-    private final RiskEngine risk = new RiskEngine(RiskLimits.defaults(), killSwitch, MarketDataHealth.ALWAYS_HEALTHY);
+    private final RiskEngine risk = new RiskEngine(RiskLimits.defaults(), new PositionTracker(), killSwitch, MarketDataHealth.ALWAYS_HEALTHY);
     private final OrderGateway gateway = new OrderGateway(TRADER, risk, sent::add);
 
     @Test
@@ -86,7 +87,7 @@ class OrderGatewayTest {
         exchange.submit(new NewOrderRequest(99, 1, DK1, Side.SELL, 4_980, 10)); // someone hits our bid
 
         assertEquals(List.of(ExecType.ACK, ExecType.FILL), strategyReports.stream().map(ExecutionReport::type).toList());
-        assertEquals(10, risk.position(DK1));
+        assertEquals(10, risk.positions().position(DK1));
         assertEquals(0, risk.openOrderCount(DK1));
     }
 }

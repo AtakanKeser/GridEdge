@@ -19,20 +19,28 @@ import java.util.Objects;
 public final class RiskEngine {
 
     private final RiskLimits limits;
+    private final PositionTracker positions;
     private final KillSwitch killSwitch;
     private final MarketDataHealth marketDataHealth;
     /** Instrument of each open order, by client order id. */
     private final Map<Long, Integer> openOrders = new HashMap<>();
     private final Map<Integer, Exposure> exposures = new HashMap<>();
 
-    public RiskEngine(RiskLimits limits, KillSwitch killSwitch, MarketDataHealth marketDataHealth) {
+    public RiskEngine(RiskLimits limits, PositionTracker positions, KillSwitch killSwitch,
+                      MarketDataHealth marketDataHealth) {
         this.limits = Objects.requireNonNull(limits, "limits");
+        this.positions = Objects.requireNonNull(positions, "positions");
         this.killSwitch = Objects.requireNonNull(killSwitch, "killSwitch");
         this.marketDataHealth = Objects.requireNonNull(marketDataHealth, "marketDataHealth");
     }
 
     public RiskLimits limits() {
         return limits;
+    }
+
+    /** Positions built from our fills; the risk engine keeps them up to date. */
+    public PositionTracker positions() {
+        return positions;
     }
 
     /** Checks a new order against every limit and returns the first one it breaks, or APPROVED. */
@@ -53,7 +61,7 @@ public final class RiskEngine {
         if (exposure.openOrders >= limits.maxOpenOrders()) {
             return RiskResult.TOO_MANY_OPEN_ORDERS;
         }
-        if (breaksPositionLimit(exposure.position, order)) {
+        if (breaksPositionLimit(positions.position(order.instrumentId()), order)) {
             return RiskResult.POSITION_LIMIT;
         }
         return RiskResult.APPROVED;
@@ -69,10 +77,7 @@ public final class RiskEngine {
 
     /** Follows the life of our orders: fills move the position, final reports close the order. */
     public void onExecutionReport(ExecutionReport report) {
-        if (report.isFill()) {
-            long signedQuantity = report.side() == Side.BUY ? report.lastQuantity() : -report.lastQuantity();
-            exposure(report.instrumentId()).position += signedQuantity;
-        }
+        positions.onExecutionReport(report);
         if (report.isTerminal() && openOrders.remove(report.clientOrderId()) != null) {
             exposure(report.instrumentId()).openOrders--;
         }
@@ -80,10 +85,6 @@ public final class RiskEngine {
 
     public int openOrderCount(int instrumentId) {
         return exposure(instrumentId).openOrders;
-    }
-
-    public long position(int instrumentId) {
-        return exposure(instrumentId).position;
     }
 
     /** Only orders that push the position further beyond the limit are blocked. */
@@ -97,9 +98,8 @@ public final class RiskEngine {
         return exposures.computeIfAbsent(instrumentId, id -> new Exposure());
     }
 
-    /** Open orders and position of one instrument. */
+    /** Open orders of one instrument. */
     private static final class Exposure {
         int openOrders;
-        long position;
     }
 }

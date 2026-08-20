@@ -21,7 +21,7 @@ class RiskEngineTest {
     private final KillSwitch killSwitch = new KillSwitch();
     private final Set<Integer> unhealthyInstruments = new HashSet<>();
     private final RiskLimits limits = new RiskLimits(50, 100, 3, Prices.toTicks("-100.00"), Prices.toTicks("1000.00"));
-    private final RiskEngine risk = new RiskEngine(limits, killSwitch, id -> !unhealthyInstruments.contains(id));
+    private final RiskEngine risk = new RiskEngine(limits, new PositionTracker(), killSwitch, id -> !unhealthyInstruments.contains(id));
     private long nextClientOrderId = 1;
 
     @Test
@@ -97,8 +97,8 @@ class RiskEngineTest {
         risk.onExecutionReport(report(ExecType.FILL, buy, 30, 0));
         risk.onExecutionReport(report(ExecType.PARTIAL_FILL, sell, 4, 6));
 
-        assertEquals(26, risk.position(DK1));
-        assertEquals(0, risk.position(DK2));
+        assertEquals(26, risk.positions().position(DK1));
+        assertEquals(0, risk.positions().position(DK2));
     }
 
     @Test
