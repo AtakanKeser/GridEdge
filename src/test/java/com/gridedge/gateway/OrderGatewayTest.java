@@ -29,7 +29,8 @@ class OrderGatewayTest {
 
     private final List<OrderRequest> sent = new ArrayList<>();
     private final KillSwitch killSwitch = new KillSwitch();
-    private final RiskEngine risk = new RiskEngine(RiskLimits.defaults(), new PositionTracker(), killSwitch, MarketDataHealth.ALWAYS_HEALTHY);
+    private final RiskEngine risk =
+            new RiskEngine(RiskLimits.defaults(), new PositionTracker(), killSwitch, MarketDataHealth.ALWAYS_HEALTHY);
     private final OrderGateway gateway = new OrderGateway(TRADER, risk, sent::add);
 
     @Test
