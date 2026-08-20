@@ -21,7 +21,8 @@ class RiskEngineTest {
     private final KillSwitch killSwitch = new KillSwitch();
     private final Set<Integer> unhealthyInstruments = new HashSet<>();
     private final RiskLimits limits = new RiskLimits(50, 100, 3, Prices.toTicks("-100.00"), Prices.toTicks("1000.00"));
-    private final RiskEngine risk = new RiskEngine(limits, new PositionTracker(), killSwitch, id -> !unhealthyInstruments.contains(id));
+    private final RiskEngine risk =
+            new RiskEngine(limits, new PositionTracker(), killSwitch, id -> !unhealthyInstruments.contains(id));
     private long nextClientOrderId = 1;
 
     @Test
@@ -111,6 +112,31 @@ class RiskEngineTest {
         // Long 100 MWh = the limit: buying more is blocked, selling (reducing) is fine.
         assertEquals(RiskResult.POSITION_LIMIT, risk.check(order(DK1, Side.BUY, "49.00", 1)));
         assertEquals(RiskResult.APPROVED, risk.check(order(DK1, Side.SELL, "49.00", 50)));
+    }
+
+    @Test
+    void projectedPositionIncludesOpenOrdersOnTheSameSide() {
+        sendApproved(order(DK1, Side.BUY, "49.00", 50));
+        sendApproved(order(DK1, Side.BUY, "48.00", 40));
+
+        // Nothing has traded, but if both open bids fill we are long 90 MWh: 11 more is too much.
+        assertEquals(RiskResult.POSITION_LIMIT, risk.check(order(DK1, Side.BUY, "47.00", 11)));
+        assertEquals(RiskResult.APPROVED, risk.check(order(DK1, Side.BUY, "47.00", 10)));
+        assertEquals(RiskResult.APPROVED, risk.check(order(DK1, Side.SELL, "51.00", 50)));
+    }
+
+    @Test
+    void fillsAndCancelsReleaseOpenQuantity() {
+        NewOrderRequest bid = sendApproved(order(DK1, Side.BUY, "49.00", 50));
+        NewOrderRequest secondBid = sendApproved(order(DK1, Side.BUY, "48.00", 30));
+
+        risk.onExecutionReport(report(ExecType.PARTIAL_FILL, bid, 20, 30));
+        assertEquals(60, risk.openQuantity(DK1, Side.BUY));
+        assertEquals(20, risk.positions().position(DK1));
+
+        risk.onExecutionReport(report(ExecType.CANCELED, secondBid, 0, 0));
+        assertEquals(30, risk.openQuantity(DK1, Side.BUY));
+        assertEquals(0, risk.openQuantity(DK1, Side.SELL));
     }
 
     private NewOrderRequest order(int instrumentId, Side side, String price, long quantity) {
