@@ -114,6 +114,30 @@ class SimulatedExchangeTest {
     }
 
     @Test
+    void acceptsAndMatchesNegativePrices() {
+        // A windy night in DK1: sellers pay €12.50/MWh to get rid of their power.
+        newOrder(BOB, 7, DK1, Side.SELL, "-12.50", 20);
+        newOrder(ALICE, 1, DK1, Side.BUY, "-10.00", 5);
+
+        assertEquals(List.of(ACK, FILL), types(aliceReports));
+        assertEquals(Prices.toTicks("-12.50"), last(aliceReports).lastPriceTicks());
+        assertEquals(15, exchange.book(DK1).quantityAt(Side.SELL, Prices.toTicks("-12.50")));
+    }
+
+    @Test
+    void tradesQuarterHourContractsIndependently() {
+        int quarterHour = 3;
+        exchange.addInstrument(Instrument.of(quarterHour, "DK1-2026-10-01-14:15-QH"));
+
+        newOrder(ALICE, 1, quarterHour, Side.BUY, "51.00", 2);
+        newOrder(BOB, 7, DK1, Side.SELL, "50.00", 2); // the hourly contract does not trade with it
+
+        assertEquals(List.of(ACK), types(aliceReports));
+        assertEquals(5_100, exchange.book(quarterHour).bestBid());
+        assertEquals(5_000, exchange.book(DK1).bestAsk());
+    }
+
+    @Test
     void rejectsADuplicateClientOrderIdWhileTheFirstOrderIsLive() {
         newOrder(ALICE, 1, DK1, Side.BUY, "49.80", 10);
         newOrder(ALICE, 1, DK1, Side.BUY, "49.70", 10);
