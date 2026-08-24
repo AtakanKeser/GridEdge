@@ -16,6 +16,8 @@ import com.gridedge.domain.Instrument;
 import com.gridedge.domain.Prices;
 import com.gridedge.domain.RejectReason;
 import com.gridedge.domain.Side;
+import com.gridedge.marketdata.MarketDataEvent;
+import com.gridedge.marketdata.MarketDataType;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
@@ -225,6 +227,36 @@ class SimulatedExchangeTest {
         newOrder(ALICE, 1, DK1, Side.BUY, "50.00", 5);
 
         assertEquals(List.of(ACK, FILL), types(aliceReports));
+    }
+
+    @Test
+    void publishesMarketDataWithASequencePerInstrument() {
+        List<MarketDataEvent> feed = new ArrayList<>();
+        exchange.addMarketDataListener(feed::add);
+
+        newOrder(ALICE, 1, DK1, Side.BUY, "49.80", 10);
+        newOrder(ALICE, 2, DK2, Side.BUY, "49.80", 10);
+        newOrder(BOB, 7, DK1, Side.SELL, "49.80", 4);
+        newOrder(BOB, 8, DK1, Side.SELL, "0", 0); // rejected: publishes nothing
+
+        assertEquals(List.of(MarketDataType.ADD, MarketDataType.ADD, MarketDataType.TRADE, MarketDataType.MODIFY),
+                feed.stream().map(MarketDataEvent::type).toList());
+        assertEquals(List.of(1L, 1L, 2L, 3L), feed.stream().map(MarketDataEvent::sequence).toList());
+        assertEquals(3, exchange.lastSequence(DK1));
+        assertEquals(1, exchange.lastSequence(DK2));
+    }
+
+    @Test
+    void cancelsAndModifiesArePublished() {
+        List<MarketDataEvent> feed = new ArrayList<>();
+        exchange.addMarketDataListener(feed::add);
+        newOrder(ALICE, 1, DK1, Side.BUY, "49.80", 10);
+
+        exchange.submit(new ModifyRequest(ALICE, 1, DK1, Prices.toTicks("49.90"), 10));
+        exchange.submit(new CancelRequest(ALICE, 1, DK1));
+
+        assertEquals(List.of(MarketDataType.ADD, MarketDataType.DELETE, MarketDataType.ADD, MarketDataType.DELETE),
+                feed.stream().map(MarketDataEvent::type).toList());
     }
 
     @Test

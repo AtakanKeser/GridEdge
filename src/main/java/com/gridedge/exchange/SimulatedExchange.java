@@ -12,7 +12,12 @@ import com.gridedge.domain.Prices;
 import com.gridedge.domain.RejectReason;
 import com.gridedge.domain.Side;
 import com.gridedge.domain.Trade;
+import com.gridedge.marketdata.MarketDataEvent;
+import com.gridedge.marketdata.MarketDataListener;
+import com.gridedge.marketdata.MarketDataPublisher;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Supplier;
@@ -25,9 +30,10 @@ import java.util.function.Supplier;
  *   <li>validates the request and rejects it with a reason if something is wrong;</li>
  *   <li>assigns an exchange order id to new orders;</li>
  *   <li>runs the matching engine of the instrument;</li>
- *   <li>sends ACK / REJECT / PARTIAL_FILL / FILL / CANCELED reports to the owners of the orders.</li>
+ *   <li>sends ACK / REJECT / PARTIAL_FILL / FILL / CANCELED reports to the owners of the orders;</li>
+ *   <li>publishes the resulting book changes as sequenced market-data events.</li>
  * </ol>
- * Every instrument has its own order book, matching engine and id ranges.
+ * Every instrument has its own order book, matching engine, id ranges and market-data sequence.
  *
  * <p>The exchange is single-threaded. It must not be called again from inside one of its own
  * callbacks: a listener that wants to react with a new request has to queue it and submit it once
@@ -38,6 +44,7 @@ public final class SimulatedExchange {
     private final Supplier<OrderBook> bookFactory;
     private final Map<Integer, InstrumentState> instruments = new HashMap<>();
     private final Map<Integer, ExecutionListener> sessions = new HashMap<>();
+    private final List<MarketDataListener> marketDataListeners = new ArrayList<>();
     private boolean processing; // true while a request is being handled
 
     public SimulatedExchange() {
@@ -64,6 +71,11 @@ public final class SimulatedExchange {
         sessions.put(traderId, Objects.requireNonNull(listener, "listener"));
     }
 
+    /** Subscribes to the public market-data feed of every instrument. */
+    public void addMarketDataListener(MarketDataListener listener) {
+        marketDataListeners.add(Objects.requireNonNull(listener, "listener"));
+    }
+
     /** Processes one request completely, including every resulting trade and report. */
     public void submit(OrderRequest request) {
         if (processing) {
@@ -84,6 +96,11 @@ public final class SimulatedExchange {
     /** The order book of an instrument (read it, never change it from outside). */
     public OrderBook book(int instrumentId) {
         return state(instrumentId).engine.book();
+    }
+
+    /** Sequence number of the last market-data event published for an instrument. */
+    public long lastSequence(int instrumentId) {
+        return state(instrumentId).marketData.lastSequence();
     }
 
     private InstrumentState state(int instrumentId) {
@@ -180,16 +197,27 @@ public final class SimulatedExchange {
         }
     }
 
-    /** Everything the exchange keeps for one instrument. It also receives the engine callbacks. */
+    private void publish(MarketDataEvent event) {
+        for (MarketDataListener listener : marketDataListeners) {
+            listener.onMarketData(event);
+        }
+    }
+
+    /**
+     * Everything the exchange keeps for one instrument. It receives the engine callbacks, sends the
+     * private execution reports first and then publishes the public market data.
+     */
     private final class InstrumentState implements MatchListener {
 
         final MatchingEngine engine;
         final IdGenerator orderIds;
+        final MarketDataPublisher marketData;
         /** Live orders by (trader, client order id), so traders can cancel with their own ids. */
         final Map<ClientOrderKey, Order> liveOrders = new HashMap<>();
 
         InstrumentState(Instrument instrument, OrderBook book) {
             this.orderIds = IdGenerator.forInstrument(instrument.id());
+            this.marketData = new MarketDataPublisher(instrument.id(), SimulatedExchange.this::publish);
             this.engine = new MatchingEngine(instrument.id(), book, IdGenerator.forInstrument(instrument.id()), this);
         }
 
@@ -213,12 +241,19 @@ public final class SimulatedExchange {
             if (resting.isFilled()) {
                 liveOrders.remove(ClientOrderKey.of(resting));
             }
+            marketData.onTrade(trade, aggressor, resting);
+        }
+
+        @Override
+        public void onOrderAdded(Order order) {
+            marketData.onOrderAdded(order);
         }
 
         @Override
         public void onOrderCanceled(Order order) {
             liveOrders.remove(ClientOrderKey.of(order));
             send(ExecutionReport.canceled(order));
+            marketData.onOrderCanceled(order);
         }
     }
 
