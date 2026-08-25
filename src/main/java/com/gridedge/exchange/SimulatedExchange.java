@@ -1,5 +1,6 @@
 package com.gridedge.exchange;
 
+import com.gridedge.book.BookView;
 import com.gridedge.book.MatchListener;
 import com.gridedge.book.MatchingEngine;
 import com.gridedge.book.OrderBook;
@@ -93,8 +94,8 @@ public final class SimulatedExchange {
         }
     }
 
-    /** The order book of an instrument (read it, never change it from outside). */
-    public OrderBook book(int instrumentId) {
+    /** Read-only view of the order book of an instrument. */
+    public BookView book(int instrumentId) {
         return state(instrumentId).engine.book();
     }
 
