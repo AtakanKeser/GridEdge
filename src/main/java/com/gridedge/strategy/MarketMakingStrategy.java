@@ -10,6 +10,7 @@ import com.gridedge.exchange.ExecutionListener;
 import com.gridedge.exchange.NewOrderRequest;
 import com.gridedge.gateway.OrderGateway;
 import com.gridedge.marketdata.BookUpdateListener;
+import com.gridedge.risk.PositionTracker;
 import java.util.Objects;
 
 /**
@@ -19,24 +20,32 @@ import java.util.Objects;
  * <ol>
  *   <li>computes a fair value: the mid price between the best bid and the best ask of the
  *       <em>other</em> participants (counting our own quotes would make us chase ourselves);</li>
- *   <li>wants a BUY quote below and a SELL quote above the fair value;</li>
+ *   <li>skews the fair value against its inventory: when long it moves down, so the bid becomes
+ *       less aggressive and the ask more aggressive, which helps to sell the position off (and the
+ *       other way round when short);</li>
+ *   <li>wants a BUY quote below and a SELL quote above the skewed fair value, never crossing the
+ *       other participants' best prices;</li>
  *   <li>when the wanted price of a side differs from the live quote, cancels the old quote and
  *       sends a new one.</li>
  * </ol>
- * Without a two-sided market there is no fair value, so the strategy pulls its quotes.
+ * Without a two-sided market there is no fair value, so the strategy pulls its quotes. At the
+ * inventory limit it only quotes the side that reduces the position.
  */
 public final class MarketMakingStrategy implements BookUpdateListener, ExecutionListener {
 
     private final int instrumentId;
     private final StrategyConfig config;
     private final OrderGateway orders;
+    private final PositionTracker positions;
     private Quote bid; // live BUY quote or null
     private Quote ask; // live SELL quote or null
 
-    public MarketMakingStrategy(int instrumentId, StrategyConfig config, OrderGateway orders) {
+    public MarketMakingStrategy(int instrumentId, StrategyConfig config, OrderGateway orders,
+                                PositionTracker positions) {
         this.instrumentId = instrumentId;
         this.config = Objects.requireNonNull(config, "config");
         this.orders = Objects.requireNonNull(orders, "orders");
+        this.positions = Objects.requireNonNull(positions, "positions");
     }
 
     public int instrumentId() {
@@ -58,14 +67,29 @@ public final class MarketMakingStrategy implements BookUpdateListener, Execution
         if (updatedInstrumentId != instrumentId) {
             return;
         }
-        long fairValue = fairValue(book);
-        if (fairValue == Prices.NO_PRICE) {
+        long bestBid = externalBestPrice(book, Side.BUY, bid);
+        long bestAsk = externalBestPrice(book, Side.SELL, ask);
+        if (bestBid == Prices.NO_PRICE || bestAsk == Prices.NO_PRICE) {
             cancel(bid);
             cancel(ask);
             return;
         }
-        updateQuote(Side.BUY, fairValue - config.halfSpreadTicks());
-        updateQuote(Side.SELL, fairValue + config.halfSpreadTicks());
+        long position = positions.position(instrumentId);
+        long fairValue = Math.floorDiv(bestBid + bestAsk, 2) - config.skewTicksPerMwh() * position;
+        // Stay passive: a quote never crosses the other participants' best price.
+        long bidPrice = Math.min(fairValue - config.halfSpreadTicks(), bestAsk - 1);
+        long askPrice = Math.max(fairValue + config.halfSpreadTicks(), bestBid + 1);
+
+        if (position < config.maxInventory()) {
+            updateQuote(Side.BUY, bidPrice);
+        } else {
+            cancel(bid); // long enough: stop buying
+        }
+        if (position > -config.maxInventory()) {
+            updateQuote(Side.SELL, askPrice);
+        } else {
+            cancel(ask); // short enough: stop selling
+        }
     }
 
     @Override
@@ -79,16 +103,6 @@ public final class MarketMakingStrategy implements BookUpdateListener, Execution
             case PARTIAL_FILL -> quote.partiallyFilled(report.leavesQuantity());
             case FILL, CANCELED, REJECT -> forget(quote);
         }
-    }
-
-    /** Mid price of the other participants' best bid and ask, or NO_PRICE without a two-sided market. */
-    long fairValue(BookView book) {
-        long bestBid = externalBestPrice(book, Side.BUY, bid);
-        long bestAsk = externalBestPrice(book, Side.SELL, ask);
-        if (bestBid == Prices.NO_PRICE || bestAsk == Prices.NO_PRICE) {
-            return Prices.NO_PRICE;
-        }
-        return Math.floorDiv(bestBid + bestAsk, 2);
     }
 
     /**
