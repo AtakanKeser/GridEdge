@@ -16,6 +16,7 @@ import com.gridedge.domain.Instrument;
 import com.gridedge.domain.Prices;
 import com.gridedge.domain.RejectReason;
 import com.gridedge.domain.Side;
+import com.gridedge.domain.Trade;
 import com.gridedge.marketdata.MarketDataEvent;
 import com.gridedge.marketdata.MarketDataType;
 import java.util.ArrayList;
@@ -257,6 +258,22 @@ class SimulatedExchangeTest {
 
         assertEquals(List.of(MarketDataType.ADD, MarketDataType.DELETE, MarketDataType.ADD, MarketDataType.DELETE),
                 feed.stream().map(MarketDataEvent::type).toList());
+    }
+
+    @Test
+    void tradeFeedReportsEveryTradeWithBothOrderIds() {
+        List<Trade> trades = new ArrayList<>();
+        exchange.addTradeListener(trades::add);
+        newOrder(BOB, 7, DK1, Side.SELL, "50.00", 3);
+        newOrder(BOB, 8, DK1, Side.SELL, "50.10", 3);
+
+        newOrder(ALICE, 1, DK1, Side.BUY, "50.10", 5);
+
+        assertEquals(2, trades.size());
+        Trade first = trades.get(0);
+        assertEquals(bobReports.get(0).orderId(), first.sellOrderId());
+        assertEquals(aliceReports.get(0).orderId(), first.buyOrderId());
+        assertEquals(List.of(5_000L, 5_010L), trades.stream().map(Trade::priceTicks).toList());
     }
 
     @Test

@@ -46,6 +46,7 @@ public final class SimulatedExchange {
     private final Map<Integer, InstrumentState> instruments = new HashMap<>();
     private final Map<Integer, ExecutionListener> sessions = new HashMap<>();
     private final List<MarketDataListener> marketDataListeners = new ArrayList<>();
+    private final List<TradeListener> tradeListeners = new ArrayList<>();
     private boolean processing; // true while a request is being handled
 
     public SimulatedExchange() {
@@ -75,6 +76,11 @@ public final class SimulatedExchange {
     /** Subscribes to the public market-data feed of every instrument. */
     public void addMarketDataListener(MarketDataListener listener) {
         marketDataListeners.add(Objects.requireNonNull(listener, "listener"));
+    }
+
+    /** Subscribes to the trade feed: every trade of every instrument, with order ids. */
+    public void addTradeListener(TradeListener listener) {
+        tradeListeners.add(Objects.requireNonNull(listener, "listener"));
     }
 
     /** Processes one request completely, including every resulting trade and report. */
@@ -241,6 +247,9 @@ public final class SimulatedExchange {
             }
             if (resting.isFilled()) {
                 liveOrders.remove(ClientOrderKey.of(resting));
+            }
+            for (TradeListener listener : tradeListeners) {
+                listener.onTrade(trade);
             }
             marketData.onTrade(trade, aggressor, resting);
         }
