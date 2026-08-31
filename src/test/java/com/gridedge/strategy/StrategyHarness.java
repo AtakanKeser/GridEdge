@@ -14,12 +14,14 @@ import com.gridedge.risk.MarketDataHealth;
 import com.gridedge.risk.PositionTracker;
 import com.gridedge.risk.RiskEngine;
 import com.gridedge.risk.RiskLimits;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * A complete trading stack around one strategy, wired synchronously for tests: exchange, market-data
- * gateway, risk engine and order gateway.
+ * A complete trading stack around one strategy for tests: exchange, market-data gateway, risk engine
+ * and order gateway. Our requests reach the exchange immediately, or - in queued mode - wait in a
+ * queue like they do in the trading engine.
  */
 final class StrategyHarness {
 
@@ -36,12 +38,21 @@ final class StrategyHarness {
     final List<OrderRequest> sent = new ArrayList<>();
     final OrderGateway orders;
     final MarketMakingStrategy strategy;
+    private final ArrayDeque<OrderRequest> queue = new ArrayDeque<>();
     private long otherClientOrderId = 1;
 
     StrategyHarness(StrategyConfig config) {
+        this(config, false);
+    }
+
+    StrategyHarness(StrategyConfig config, boolean queued) {
         orders = new OrderGateway(US, risk, request -> {
             sent.add(request);
-            exchange.submit(request);
+            if (queued) {
+                queue.add(request);
+            } else {
+                exchange.submit(request);
+            }
         });
         strategy = new MarketMakingStrategy(DK1, config, orders, positions);
         exchange.addInstrument(Instrument.of(DK1, "DK1-2026-10-01-14:00"));
@@ -52,10 +63,22 @@ final class StrategyHarness {
         marketData.setListener(strategy);
     }
 
-    /** Another participant sends an order, then the gateway publishes the updated book. */
+    /**
+     * Another participant sends an order, then the gateway publishes the updated book. In queued
+     * mode our own requests are processed afterwards, one by one, until nothing is left.
+     */
     void otherOrder(Side side, String price, long quantity) {
         exchange.submit(new NewOrderRequest(OTHER, otherClientOrderId++, DK1, side, Prices.toTicks(price), quantity));
         marketData.flushUpdates();
+        int processed = 0;
+        OrderRequest request;
+        while ((request = queue.poll()) != null) {
+            if (++processed > 1_000) {
+                throw new AssertionError("the strategy keeps sending requests: feedback loop");
+            }
+            exchange.submit(request);
+            marketData.flushUpdates();
+        }
     }
 
     long position() {

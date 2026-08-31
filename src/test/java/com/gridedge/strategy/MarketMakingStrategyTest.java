@@ -12,6 +12,8 @@ import com.gridedge.domain.Prices;
 import com.gridedge.domain.Side;
 import com.gridedge.exchange.CancelRequest;
 import com.gridedge.exchange.NewOrderRequest;
+import com.gridedge.exchange.OrderRequest;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /** Quoting behaviour without inventory skew. */
@@ -123,6 +125,25 @@ class MarketMakingStrategyTest {
         assertNull(strategy.bidQuote());
         assertNull(strategy.askQuote());
         assertEquals(2, harness.orders.riskRejects());
+    }
+
+    @Test
+    void queuedRequestsDoNotMakeTheStrategyChaseItself() {
+        // Regression test: while cancels were still queued, the old quotes sat in the book and
+        // were taken for other participants' orders, so every update moved the fair value again.
+        StrategyHarness queued = new StrategyHarness(new StrategyConfig(10, 5, 0, 50), true);
+        queued.otherOrder(Side.BUY, "49.80", 10);
+        queued.otherOrder(Side.SELL, "50.20", 10);
+        int requestsSoFar = queued.sent.size();
+
+        queued.otherOrder(Side.SELL, "50.00", 10);
+
+        // Cancels go out before the new quotes, and then the strategy is settled.
+        List<OrderRequest> reaction = queued.sent.subList(requestsSoFar, queued.sent.size());
+        assertEquals(List.of(CancelRequest.class, CancelRequest.class, NewOrderRequest.class, NewOrderRequest.class),
+                reaction.stream().map(Object::getClass).toList());
+        assertQuote(queued.strategy.bidQuote(), "49.80");
+        assertQuote(queued.strategy.askQuote(), "50.00");
     }
 
     static void assertQuote(Quote quote, String price) {
