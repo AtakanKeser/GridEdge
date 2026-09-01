@@ -1,0 +1,41 @@
+package com.gridedge.simulation;
+
+import com.gridedge.book.BookView;
+import com.gridedge.domain.Instrument;
+import com.gridedge.engine.TradingEngine;
+import com.gridedge.risk.PositionTracker;
+import java.util.ArrayList;
+import java.util.List;
+
+/** Runs a deterministic simulation: generated market events through a single trading engine. */
+public final class Simulation {
+
+    private Simulation() {
+    }
+
+    public static SimulationResult run(SimulationConfig config) {
+        TradingEngine engine = new TradingEngine(config.engineConfig());
+        MarketEventGenerator generator =
+                new MarketEventGenerator(config.seed(), config.instruments(), config.participants());
+
+        long start = System.nanoTime();
+        for (long i = 0; i < config.events(); i++) {
+            engine.onMarketEvent(generator.next());
+        }
+        long elapsedNanos = System.nanoTime() - start;
+        return resultOf(engine, elapsedNanos);
+    }
+
+    /** Collects the final state of an engine. */
+    public static SimulationResult resultOf(TradingEngine engine, long elapsedNanos) {
+        PositionTracker positions = engine.positions();
+        List<InstrumentResult> instruments = new ArrayList<>();
+        for (Instrument instrument : engine.instruments()) {
+            int id = instrument.id();
+            BookView book = engine.exchangeBook(id);
+            instruments.add(new InstrumentResult(id, instrument.symbol(), positions.position(id),
+                    positions.realizedPnl(id), book.bestBid(), book.bestAsk(), book.orderCount()));
+        }
+        return new SimulationResult(engine.stats(), instruments, elapsedNanos);
+    }
+}
