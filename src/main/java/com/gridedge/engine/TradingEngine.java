@@ -8,6 +8,7 @@ import com.gridedge.exchange.OrderRequest;
 import com.gridedge.exchange.SimulatedExchange;
 import com.gridedge.gateway.OrderGateway;
 import com.gridedge.marketdata.MarketDataGateway;
+import com.gridedge.replay.EventRecorder;
 import com.gridedge.risk.KillSwitch;
 import com.gridedge.risk.MarketDataHealth;
 import com.gridedge.risk.PositionTracker;
@@ -49,6 +50,7 @@ public final class TradingEngine {
     private final OrderGateway orders;
     private final Map<Integer, MarketMakingStrategy> strategies = new HashMap<>();
     private final ArrayDeque<OrderRequest> pendingRequests = new ArrayDeque<>();
+    private EventRecorder recorder; // null unless recording
     private long marketEvents;
     private long requests;
     private long trades;
@@ -79,6 +81,18 @@ public final class TradingEngine {
         marketData.setListener((instrumentId, book) -> strategies.get(instrumentId).onBookUpdate(instrumentId, book));
     }
 
+    /**
+     * Records from now on every request that enters the exchange and every market-data event it
+     * publishes. Call it before the first market event to capture a complete, replayable run.
+     */
+    public void recordTo(EventRecorder eventRecorder) {
+        if (recorder != null) {
+            throw new IllegalStateException("already recording");
+        }
+        recorder = eventRecorder;
+        exchange.addMarketDataListener(eventRecorder::recordMarketData);
+    }
+
     /** Feeds one market event (a request of another participant) and processes everything it triggers. */
     public void onMarketEvent(OrderRequest event) {
         marketEvents++;
@@ -95,6 +109,9 @@ public final class TradingEngine {
                         + " requests: the strategies are feeding back into themselves");
             }
             requests++;
+            if (recorder != null) {
+                recorder.recordRequest(request);
+            }
             exchange.submit(request);
             // Strategies see each changed book once, after the whole request was applied. Whatever
             // they send is queued and processed by this same loop.
@@ -121,6 +138,11 @@ public final class TradingEngine {
     /** The exchange's order book of an instrument. */
     public BookView exchangeBook(int instrumentId) {
         return exchange.book(instrumentId);
+    }
+
+    /** Sequence of the last market-data event the exchange published for an instrument. */
+    public long lastMarketDataSequence(int instrumentId) {
+        return exchange.lastSequence(instrumentId);
     }
 
     /** Our local copy of an instrument's book, rebuilt from market data. */
