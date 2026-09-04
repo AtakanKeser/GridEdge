@@ -2,6 +2,7 @@ package com.gridedge.simulation;
 
 import com.gridedge.domain.Prices;
 import com.gridedge.engine.EngineStats;
+import com.gridedge.replay.StateChecksum;
 import java.util.Locale;
 
 /** Formats a simulation result as a plain-text report (same number format on every machine). */
@@ -22,6 +23,7 @@ public final class SimulationReport {
         line(out, "strategy orders", f("%,d (risk rejects: %,d)", stats.strategyOrders(), stats.riskRejects()));
         line(out, "net position", f("%+,d MWh", result.netPosition()));
         line(out, "realized PnL", "€" + Prices.format(result.realizedPnlCents()));
+        line(out, "state checksum", StateChecksum.hex(result.checksum()));
         line(out, "elapsed", f("%.2f s (%,.0f events/s)", result.elapsedNanos() / 1e9, result.eventsPerSecond()));
         out.append('\n');
         out.append(f("%-24s %9s %13s %10s %10s %7s%n",

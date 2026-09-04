@@ -3,12 +3,13 @@ package com.gridedge.engine;
 import com.gridedge.book.BookView;
 import com.gridedge.domain.ExecutionReport;
 import com.gridedge.domain.Instrument;
-import com.gridedge.domain.Trade;
 import com.gridedge.exchange.OrderRequest;
 import com.gridedge.exchange.SimulatedExchange;
 import com.gridedge.gateway.OrderGateway;
 import com.gridedge.marketdata.MarketDataGateway;
 import com.gridedge.replay.EventRecorder;
+import com.gridedge.replay.StateChecksum;
+import com.gridedge.replay.TradeLog;
 import com.gridedge.risk.KillSwitch;
 import com.gridedge.risk.MarketDataHealth;
 import com.gridedge.risk.PositionTracker;
@@ -46,6 +47,7 @@ public final class TradingEngine {
     private final SimulatedExchange exchange;
     private final MarketDataGateway marketData;
     private final PositionTracker positions = new PositionTracker();
+    private final TradeLog tradeLog = new TradeLog();
     private final RiskEngine risk;
     private final OrderGateway orders;
     private final Map<Integer, MarketMakingStrategy> strategies = new HashMap<>();
@@ -53,8 +55,6 @@ public final class TradingEngine {
     private EventRecorder recorder; // null unless recording
     private long marketEvents;
     private long requests;
-    private long trades;
-    private long tradedVolume;
 
     public TradingEngine(EngineConfig config) {
         this(config, new KillSwitch());
@@ -76,7 +76,7 @@ public final class TradingEngine {
         }
         exchange.connect(STRATEGY_TRADER_ID, orders);
         exchange.addMarketDataListener(marketData);
-        exchange.addTradeListener(this::countTrade);
+        exchange.addTradeListener(tradeLog);
         orders.setListener(this::routeExecutionReport);
         marketData.setListener((instrumentId, book) -> strategies.get(instrumentId).onBookUpdate(instrumentId, book));
     }
@@ -126,11 +126,6 @@ public final class TradingEngine {
         }
     }
 
-    private void countTrade(Trade trade) {
-        trades++;
-        tradedVolume += trade.quantity();
-    }
-
     public List<Instrument> instruments() {
         return instruments;
     }
@@ -158,7 +153,18 @@ public final class TradingEngine {
         return strategies.get(instrumentId);
     }
 
+    /** Trade counts, volumes and trade checksums per instrument. */
+    public TradeLog trades() {
+        return tradeLog;
+    }
+
     public EngineStats stats() {
-        return new EngineStats(marketEvents, requests, trades, tradedVolume, orders.ordersSent(), orders.riskRejects());
+        return new EngineStats(marketEvents, requests, tradeLog.totalTrades(), tradeLog.totalVolume(),
+                orders.ordersSent(), orders.riskRejects());
+    }
+
+    /** Checksum of the exchange books, the trade history and our positions (see {@link StateChecksum}). */
+    public long checksum() {
+        return StateChecksum.compute(instruments, exchange::book, tradeLog, positions);
     }
 }

@@ -36,6 +36,6 @@ public final class Simulation {
             instruments.add(new InstrumentResult(id, instrument.symbol(), positions.position(id),
                     positions.realizedPnl(id), book.bestBid(), book.bestAsk(), book.orderCount()));
         }
-        return new SimulationResult(engine.stats(), instruments, elapsedNanos);
+        return new SimulationResult(engine.stats(), instruments, engine.checksum(), elapsedNanos);
     }
 }

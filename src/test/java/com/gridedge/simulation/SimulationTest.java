@@ -15,6 +15,7 @@ class SimulationTest {
 
         assertEquals(first.stats(), second.stats());
         assertEquals(first.instruments(), second.instruments());
+        assertEquals(first.checksum(), second.checksum());
     }
 
     @Test
@@ -23,6 +24,7 @@ class SimulationTest {
         SimulationResult second = Simulation.run(SimulationConfig.defaults(2, 20_000));
 
         assertNotEquals(first.instruments(), second.instruments());
+        assertNotEquals(first.checksum(), second.checksum());
     }
 
     @Test

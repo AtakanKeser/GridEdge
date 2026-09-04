@@ -8,9 +8,11 @@ import java.util.List;
  *
  * @param stats        counters of the trading engine
  * @param instruments  final state per instrument, by instrument id
+ * @param checksum     checksum of books, trades and positions (see {@code StateChecksum})
  * @param elapsedNanos wall-clock time of the run (the only non-deterministic field)
  */
-public record SimulationResult(EngineStats stats, List<InstrumentResult> instruments, long elapsedNanos) {
+public record SimulationResult(EngineStats stats, List<InstrumentResult> instruments, long checksum,
+                               long elapsedNanos) {
 
     public SimulationResult {
         instruments = List.copyOf(instruments);
