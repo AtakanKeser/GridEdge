@@ -42,8 +42,14 @@ tasks.test {
 
 jmh {
     jmhVersion = "1.37"
-    // Short defaults so a full run finishes in minutes; override on the command line for publication runs.
+    // Short defaults so a full run finishes in minutes.
     warmupIterations = 3
+    warmup = "1s"
     iterations = 5
+    timeOnIteration = "1s"
     fork = 1
+    resultFormat = "JSON"
+    // ./gradlew jmh -Pbenchmarks=OrderBook -Pprofilers=gc
+    providers.gradleProperty("benchmarks").orNull?.let { includes = listOf(it) }
+    providers.gradleProperty("profilers").orNull?.let { profilers = it.split(",") }
 }
