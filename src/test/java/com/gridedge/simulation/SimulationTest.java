@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.gridedge.book.BookType;
 import org.junit.jupiter.api.Test;
 
 class SimulationTest {
@@ -16,6 +17,17 @@ class SimulationTest {
         assertEquals(first.stats(), second.stats());
         assertEquals(first.instruments(), second.instruments());
         assertEquals(first.checksum(), second.checksum());
+    }
+
+    @Test
+    void bothOrderBookImplementationsGiveTheSameResult() {
+        SimulationConfig config = SimulationConfig.defaults(42, 30_000);
+
+        SimulationResult treeMap = Simulation.run(config.withBookType(BookType.TREE_MAP));
+        SimulationResult ladder = Simulation.run(config.withBookType(BookType.PRICE_LADDER));
+
+        assertEquals(treeMap.checksum(), ladder.checksum());
+        assertEquals(treeMap.stats(), ladder.stats());
     }
 
     @Test

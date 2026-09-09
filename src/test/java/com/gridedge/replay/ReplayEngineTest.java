@@ -84,7 +84,7 @@ class ReplayEngineTest {
     }
 
     private static ReplayResult replay(List<RecordedEvent> events) {
-        return ReplayEngine.replay(events, CONFIG.engineConfig().instruments(), CONFIG.bookFactory(),
+        return ReplayEngine.replay(events, CONFIG.engineConfig().instruments(), CONFIG.bookType()::create,
                 TradingEngine.STRATEGY_TRADER_ID);
     }
 }

@@ -1,7 +1,6 @@
 package com.gridedge.simulation;
 
-import com.gridedge.book.OrderBook;
-import com.gridedge.book.TreeMapOrderBook;
+import com.gridedge.book.BookType;
 import com.gridedge.domain.BiddingZone;
 import com.gridedge.domain.Instrument;
 import com.gridedge.domain.Prices;
@@ -12,7 +11,6 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.function.Supplier;
 
 /**
  * Settings of one simulation run.
@@ -21,7 +19,7 @@ import java.util.function.Supplier;
  * @param events         number of market events to generate
  * @param instruments    instruments and their starting reference prices
  * @param participants   number of simulated market participants
- * @param bookFactory    order book implementation
+ * @param bookType       order book implementation
  * @param riskLimits     limits of our trading system
  * @param strategyConfig settings of our market maker
  */
@@ -30,7 +28,7 @@ public record SimulationConfig(
         long events,
         List<SimulatedInstrument> instruments,
         int participants,
-        Supplier<OrderBook> bookFactory,
+        BookType bookType,
         RiskLimits riskLimits,
         StrategyConfig strategyConfig) {
 
@@ -41,7 +39,7 @@ public record SimulationConfig(
             throw new IllegalArgumentException("events must not be negative");
         }
         instruments = List.copyOf(instruments);
-        Objects.requireNonNull(bookFactory, "bookFactory");
+        Objects.requireNonNull(bookType, "bookType");
         Objects.requireNonNull(riskLimits, "riskLimits");
         Objects.requireNonNull(strategyConfig, "strategyConfig");
     }
@@ -52,22 +50,22 @@ public record SimulationConfig(
      * of solar power.
      */
     public static SimulationConfig defaults(long seed, long events) {
-        return new SimulationConfig(seed, events, defaultInstruments(), 8, TreeMapOrderBook::new,
+        return new SimulationConfig(seed, events, defaultInstruments(), 8, BookType.TREE_MAP,
                 RiskLimits.defaults(), StrategyConfig.defaults());
     }
 
     public SimulationConfig withEvents(long newEvents) {
-        return new SimulationConfig(seed, newEvents, instruments, participants, bookFactory, riskLimits, strategyConfig);
+        return new SimulationConfig(seed, newEvents, instruments, participants, bookType, riskLimits, strategyConfig);
     }
 
-    public SimulationConfig withBookFactory(Supplier<OrderBook> newBookFactory) {
-        return new SimulationConfig(seed, events, instruments, participants, newBookFactory, riskLimits, strategyConfig);
+    public SimulationConfig withBookType(BookType newBookType) {
+        return new SimulationConfig(seed, events, instruments, participants, newBookType, riskLimits, strategyConfig);
     }
 
     /** The engine settings derived from this simulation. */
     public EngineConfig engineConfig() {
         List<Instrument> listed = instruments.stream().map(SimulatedInstrument::instrument).toList();
-        return new EngineConfig(listed, bookFactory, riskLimits, strategyConfig);
+        return new EngineConfig(listed, bookType::create, riskLimits, strategyConfig);
     }
 
     private static List<SimulatedInstrument> defaultInstruments() {
