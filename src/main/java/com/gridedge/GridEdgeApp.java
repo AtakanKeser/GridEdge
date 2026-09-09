@@ -5,6 +5,7 @@ import com.gridedge.simulation.Simulation;
 import com.gridedge.simulation.SimulationConfig;
 import com.gridedge.simulation.SimulationReport;
 import com.gridedge.simulation.SimulationResult;
+import java.util.Locale;
 
 /**
  * Command-line entry point: runs a deterministic simulation and prints the result.
@@ -22,7 +23,9 @@ public final class GridEdgeApp {
         CommandLine options = CommandLine.parse(args);
         long events = options.getLong("events", 1_000_000);
         long seed = options.getLong("seed", 42);
-        BookType bookType = BookType.valueOf(options.getString("book", "tree-map").toUpperCase().replace('-', '_'));
+        // Locale.ROOT: in a Turkish locale "price".toUpperCase() would give "PRİCE".
+        String book = options.getString("book", "tree-map").toUpperCase(Locale.ROOT).replace('-', '_');
+        BookType bookType = BookType.valueOf(book);
 
         SimulationConfig config = SimulationConfig.defaults(seed, events).withBookType(bookType);
         SimulationResult result = Simulation.run(config);
