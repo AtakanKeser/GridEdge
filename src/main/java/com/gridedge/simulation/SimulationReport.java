@@ -16,6 +16,7 @@ public final class SimulationReport {
         StringBuilder out = new StringBuilder();
         out.append("GridEdge simulation\n");
         line(out, "seed", String.valueOf(config.seed()));
+        line(out, "order book", config.bookType().toString());
         line(out, "market events", f("%,d", stats.marketEvents()));
         line(out, "requests processed", f("%,d", stats.requests()));
         line(out, "trades", f("%,d", stats.trades()));
