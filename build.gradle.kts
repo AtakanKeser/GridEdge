@@ -21,6 +21,9 @@ dependencies {
     testImplementation(platform("org.junit:junit-bom:5.14.4"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+
+    // Java Object Layout: measures the real heap footprint of the order books.
+    jmhImplementation("org.openjdk.jol:jol-core:0.17")
 }
 
 application {
@@ -52,4 +55,12 @@ jmh {
     // ./gradlew jmh -Pbenchmarks=OrderBook -Pprofilers=gc
     providers.gradleProperty("benchmarks").orNull?.let { includes = listOf(it) }
     providers.gradleProperty("profilers").orNull?.let { profilers = it.split(",") }
+}
+
+tasks.register<JavaExec>("footprint") {
+    description = "Prints the heap footprint of both order book implementations (measured with JOL)."
+    group = "benchmark"
+    classpath = sourceSets["jmh"].runtimeClasspath
+    mainClass = "com.gridedge.benchmark.BookFootprint"
+    jvmArgs("-Djdk.attach.allowAttachSelf=true", "-XX:+EnableDynamicAgentLoading")
 }
