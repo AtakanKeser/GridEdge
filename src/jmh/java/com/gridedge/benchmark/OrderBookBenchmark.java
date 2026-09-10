@@ -1,7 +1,7 @@
 package com.gridedge.benchmark;
 
+import com.gridedge.book.BookType;
 import com.gridedge.book.OrderBook;
-import com.gridedge.book.TreeMapOrderBook;
 import com.gridedge.domain.Order;
 import com.gridedge.domain.Side;
 import com.gridedge.simulation.SplitMix64;
@@ -12,6 +12,7 @@ import org.openjdk.jmh.annotations.Level;
 import org.openjdk.jmh.annotations.Mode;
 import org.openjdk.jmh.annotations.OperationsPerInvocation;
 import org.openjdk.jmh.annotations.OutputTimeUnit;
+import org.openjdk.jmh.annotations.Param;
 import org.openjdk.jmh.annotations.Scope;
 import org.openjdk.jmh.annotations.Setup;
 import org.openjdk.jmh.annotations.State;
@@ -19,7 +20,7 @@ import org.openjdk.jmh.infra.Blackhole;
 
 /**
  * Cost of the basic order book operations on a book that already holds {@link #RESTING} orders
- * spread over 100 price levels per side.
+ * spread over 100 price levels per side, for both implementations and both liquidity profiles.
  *
  * <p>{@code add} and {@code cancel} work on batches of {@link #BATCH} orders so the per-invocation
  * setup (removing or re-adding the batch) is negligible and stays outside the measurement. The
@@ -38,6 +39,12 @@ public class OrderBookBenchmark {
     /** A book with resting orders plus a batch of extra orders that is not in the book yet. */
     @State(Scope.Thread)
     public static class BookState {
+        @Param({"TREE_MAP", "PRICE_LADDER"})
+        public BookType bookType;
+
+        @Param({"DENSE", "SPARSE"})
+        public Liquidity liquidity;
+
         OrderBook book;
         Order[] batch;
         Order[] cancelOrder;
@@ -45,13 +52,13 @@ public class OrderBookBenchmark {
         @Setup(Level.Trial)
         public void fill() {
             SplitMix64 random = new SplitMix64(7);
-            book = new TreeMapOrderBook();
+            book = bookType.create();
             for (int i = 0; i < RESTING; i++) {
-                book.add(randomOrder(random, i + 1));
+                book.add(randomOrder(random, i + 1, liquidity.tickGap));
             }
             batch = new Order[BATCH];
             for (int i = 0; i < BATCH; i++) {
-                batch[i] = randomOrder(random, RESTING + i + 1);
+                batch[i] = randomOrder(random, RESTING + i + 1, liquidity.tickGap);
             }
             cancelOrder = batch.clone();
             for (int i = BATCH - 1; i > 0; i--) { // Fisher-Yates shuffle
@@ -62,9 +69,9 @@ public class OrderBookBenchmark {
             }
         }
 
-        private static Order randomOrder(SplitMix64 random, long id) {
+        private static Order randomOrder(SplitMix64 random, long id, int tickGap) {
             boolean buy = random.nextInt(2) == 0;
-            long offset = random.between(1, LEVELS_PER_SIDE);
+            long offset = (long) random.between(1, LEVELS_PER_SIDE) * tickGap;
             long price = buy ? MID - offset : MID + offset;
             return new Order(id, 1, id, 1, buy ? Side.BUY : Side.SELL, price, random.between(1, 20));
         }
