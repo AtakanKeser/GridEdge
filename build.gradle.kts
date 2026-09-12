@@ -52,9 +52,10 @@ jmh {
     timeOnIteration = "1s"
     fork = 1
     resultFormat = "JSON"
-    // ./gradlew jmh -Pbenchmarks=OrderBook -Pprofilers=gc
+    // ./gradlew jmh -Pbenchmarks=OrderBook -Pprofilers=gc -Pforks=3
     providers.gradleProperty("benchmarks").orNull?.let { includes = listOf(it) }
     providers.gradleProperty("profilers").orNull?.let { profilers = it.split(",") }
+    providers.gradleProperty("forks").orNull?.let { fork = it.toInt() }
 }
 
 tasks.register<JavaExec>("footprint") {
