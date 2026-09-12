@@ -71,3 +71,74 @@ Observations:
   cost of `add` and `cancel` is the `HashMap` index and the `TreeMap` lookup.
 - Every operation allocates: new `Order` and `OrderNode` objects, `HashMap` nodes and boxed `Long`
   keys for the order-id index and the price-level map.
+
+## 2. `TreeMapOrderBook` vs `PriceLadderOrderBook` (step 21)
+
+Both implementations pass the same test suites (and a differential fuzz test that compares them
+after every operation). Here they run the same benchmarks on two liquidity profiles:
+
+- **DENSE** - neighbouring price levels are 1 tick apart (a liquid contract);
+- **SPARSE** - neighbouring price levels are 50 ticks apart (an illiquid contract). When the best
+  level empties, the price ladder has to scan the empty slots in between.
+
+### Order book operations
+
+Book with 10,000 resting orders on 200 levels ([raw](results/02-treemap-vs-ladder.json)):
+
+| Operation | TreeMap dense | TreeMap sparse | Ladder dense | Ladder sparse |
+|---|---:|---:|---:|---:|
+| `add` | 29.1 ns | 30.5 ns | **19.6 ns** | **19.1 ns** |
+| `cancel` | 14.5 ns | 13.4 ns | 13.1 ns | 12.5 ns |
+| `bestBidAndAsk` | 7.87 ns | 7.90 ns | **0.95 ns** | **0.95 ns** |
+| allocation of `add` | 160 B/op | 160 B/op | 136 B/op | 136 B/op |
+
+### Sweeping several price levels
+
+One aggressive order trading with 4 orders on each level:
+
+| Levels | TreeMap dense | TreeMap sparse | Ladder dense | Ladder sparse |
+|---:|---:|---:|---:|---:|
+| 1 | 80 ns | 84 ns | 81 ns | 72 ns |
+| 5 | 476 ns | 471 ns | **421 ns** | 551 ns |
+| 20 | 1,906 ns | 2,212 ns | **1,443 ns** | 2,227 ns |
+
+### Matching engine on a realistic flow
+
+Throughput and single-operation latency ([raw](results/02-treemap-vs-ladder-matching-rerun.json),
+re-run on an otherwise idle machine):
+
+| Book | Liquidity | Throughput | p50 | p90 | p99 | p99.9 | Alloc |
+|---|---|---:|---:|---:|---:|---:|---:|
+| TreeMap | dense | 13.0 ± 2.7 ops/µs | 83 ns | 167 ns | 334 ns | 6.5 µs | 134 B/op |
+| TreeMap | sparse | 9.6 ± 4.3 ops/µs | 125 ns | 209 ns | 375 ns | 8.6 µs | 172 B/op |
+| Ladder | dense | **26.3 ± 2.3 ops/µs** | **41 ns** | **83 ns** | **167 ns** | **2.3 µs** | 105 B/op |
+| Ladder | sparse | 11.1 ± 3.6 ops/µs | 42 ns | 250 ns | 1,874 ns | 13.3 µs | 108 B/op |
+
+### Memory footprint
+
+Measured with JOL (`./gradlew footprint`), including the orders themselves:
+
+| Book | Empty book | 10,000 orders on 200 levels | Per order |
+|---|---:|---:|---:|
+| TreeMap | 184 B | 1,606,680 B | 160 B |
+| Price ladder (-€500 … €4,000) | **3,600,144 B** | 5,193,840 B | 159 B on top of the empty book |
+
+### What the numbers say
+
+- **Dense books favour the ladder.** Finding a level is an array index instead of a tree search
+  with a boxed `Long` key: the best price is 8× cheaper to read, `add` is a third faster and the
+  matching engine does about twice the work per second with half the p99 latency.
+- **Sparse books take the advantage away.** Every time the best level empties, the ladder walks
+  the empty slots to the next one. Sweeping 20 levels 50 ticks apart costs the same as with the
+  TreeMap, throughput is within the noise, and the p99 latency of the ladder is five times worse.
+- **The ladder pays in memory.** It reserves one slot per tick for the whole exchange price range:
+  3.6 MB per book before the first order, whereas an empty TreeMap book is 184 bytes. The
+  simulation keeps two books per instrument (exchange and local copy), i.e. about 115 MB of
+  ladders for 16 instruments. A ladder only around the current price (re-centred when the price
+  drifts) would cut this, at the cost of more code.
+- **Both allocate on every operation** (105-172 B/op): new orders and nodes, and `HashMap`
+  entries with boxed `Long` keys for the order-id index. The ladder allocates less because it
+  never creates tree entries and keeps empty levels for reuse.
+- The error bars of the matching benchmarks are wide. Part of it is the machine: macOS may move
+  the benchmark thread between performance and efficiency cores, and a JMH fork allocating
+  ~2 GB/s triggers frequent young-generation collections, which show up in the p99.9 tail.
