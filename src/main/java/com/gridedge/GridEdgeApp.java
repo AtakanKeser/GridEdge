@@ -1,10 +1,21 @@
 package com.gridedge;
 
 import com.gridedge.book.BookType;
+import com.gridedge.engine.TradingEngine;
+import com.gridedge.replay.EventJournal;
+import com.gridedge.replay.EventRecorder;
+import com.gridedge.replay.RecordedEvent;
+import com.gridedge.replay.ReplayEngine;
+import com.gridedge.replay.ReplayResult;
+import com.gridedge.replay.StateChecksum;
 import com.gridedge.simulation.Simulation;
 import com.gridedge.simulation.SimulationConfig;
 import com.gridedge.simulation.SimulationReport;
 import com.gridedge.simulation.SimulationResult;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -12,14 +23,17 @@ import java.util.Locale;
  *
  * <pre>
  *   ./gradlew run --args="--events 1000000 --seed 42 --book price-ladder"
+ *   ./gradlew run --args="--events 1000000 --journal build/run.journal"
  * </pre>
+ * With {@code --journal} the run is recorded, written to a binary journal, read back and replayed,
+ * and the replay's state checksum is compared with the live run.
  */
 public final class GridEdgeApp {
 
     private GridEdgeApp() {
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws IOException {
         CommandLine options = CommandLine.parse(args);
         long events = options.getLong("events", 1_000_000);
         long seed = options.getLong("seed", 42);
@@ -28,7 +42,29 @@ public final class GridEdgeApp {
         BookType bookType = BookType.valueOf(book);
 
         SimulationConfig config = SimulationConfig.defaults(seed, events).withBookType(bookType);
-        SimulationResult result = Simulation.run(config);
+        String journal = options.getString("journal", null);
+        EventRecorder recorder = journal == null ? null : new EventRecorder();
+        SimulationResult result = Simulation.run(config, recorder);
         System.out.print(SimulationReport.format(config, result));
+        if (recorder != null) {
+            verifyReplay(config, result, recorder, Path.of(journal));
+        }
+    }
+
+    /** Writes the recording to disk, reads it back and replays it into a fresh exchange. */
+    private static void verifyReplay(SimulationConfig config, SimulationResult live, EventRecorder recorder,
+                                     Path file) throws IOException {
+        EventJournal.write(file, recorder.events());
+        List<RecordedEvent> fromDisk = EventJournal.read(file);
+        ReplayResult replay = ReplayEngine.replay(fromDisk, config.engineConfig().instruments(),
+                config.bookType()::create, TradingEngine.STRATEGY_TRADER_ID);
+
+        System.out.println();
+        System.out.printf(Locale.ROOT, "Journal %s: %,d events, %,d bytes%n", file, fromDisk.size(), Files.size(file));
+        System.out.printf(Locale.ROOT, "Replay: %,d requests, %,d trades, feed %s, checksum %s (%s)%n",
+                replay.requests(), replay.trades(),
+                replay.feedMatches() ? "identical" : replay.feedMismatches() + " mismatches",
+                StateChecksum.hex(replay.checksum()),
+                replay.checksum() == live.checksum() ? "matches the live run" : "DIFFERS from the live run");
     }
 }

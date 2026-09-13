@@ -3,6 +3,7 @@ package com.gridedge.simulation;
 import com.gridedge.book.BookView;
 import com.gridedge.domain.Instrument;
 import com.gridedge.engine.TradingEngine;
+import com.gridedge.replay.EventRecorder;
 import com.gridedge.risk.PositionTracker;
 import java.util.ArrayList;
 import java.util.List;
@@ -14,7 +15,15 @@ public final class Simulation {
     }
 
     public static SimulationResult run(SimulationConfig config) {
+        return run(config, null);
+    }
+
+    /** Runs a simulation and records every request and feed event into {@code recorder} (if not null). */
+    public static SimulationResult run(SimulationConfig config, EventRecorder recorder) {
         TradingEngine engine = new TradingEngine(config.engineConfig());
+        if (recorder != null) {
+            engine.recordTo(recorder);
+        }
         MarketEventGenerator generator =
                 new MarketEventGenerator(config.seed(), config.instruments(), config.participants());
 
