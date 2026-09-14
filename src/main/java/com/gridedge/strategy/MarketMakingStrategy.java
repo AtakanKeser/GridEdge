@@ -103,6 +103,16 @@ public final class MarketMakingStrategy implements BookUpdateListener, Execution
         }
     }
 
+    /** Cancels both quotes, e.g. when the market data can no longer be trusted. */
+    public void pullQuotes() {
+        if (bid != null) {
+            cancel(bid);
+        }
+        if (ask != null) {
+            cancel(ask);
+        }
+    }
+
     @Override
     public void onExecutionReport(ExecutionReport report) {
         Quote quote = ownOrder(report.clientOrderId());
