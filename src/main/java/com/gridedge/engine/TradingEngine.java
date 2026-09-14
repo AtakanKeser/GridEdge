@@ -6,12 +6,12 @@ import com.gridedge.domain.Instrument;
 import com.gridedge.exchange.OrderRequest;
 import com.gridedge.exchange.SimulatedExchange;
 import com.gridedge.gateway.OrderGateway;
+import com.gridedge.marketdata.FeedState;
 import com.gridedge.marketdata.MarketDataGateway;
 import com.gridedge.replay.EventRecorder;
 import com.gridedge.replay.StateChecksum;
 import com.gridedge.replay.TradeLog;
 import com.gridedge.risk.KillSwitch;
-import com.gridedge.risk.MarketDataHealth;
 import com.gridedge.risk.PositionTracker;
 import com.gridedge.risk.RiskEngine;
 import com.gridedge.strategy.MarketMakingStrategy;
@@ -64,7 +64,8 @@ public final class TradingEngine {
         instruments = config.instruments();
         exchange = new SimulatedExchange(config.bookFactory());
         marketData = new MarketDataGateway(config.bookFactory());
-        risk = new RiskEngine(config.riskLimits(), positions, killSwitch, MarketDataHealth.ALWAYS_HEALTHY);
+        // No new orders on an instrument whose market data cannot be trusted.
+        risk = new RiskEngine(config.riskLimits(), positions, killSwitch, marketData::isLive);
         // Our orders are queued, never submitted from inside an exchange callback.
         orders = new OrderGateway(STRATEGY_TRADER_ID, risk, pendingRequests::add);
 
@@ -75,10 +76,11 @@ public final class TradingEngine {
                     new MarketMakingStrategy(instrument.id(), config.strategyConfig(), orders, positions));
         }
         exchange.connect(STRATEGY_TRADER_ID, orders);
-        exchange.addMarketDataListener(marketData);
+        exchange.addMarketDataListener(config.feedFilter().apply(marketData));
         exchange.addTradeListener(tradeLog);
         orders.setListener(this::routeExecutionReport);
         marketData.setListener((instrumentId, book) -> strategies.get(instrumentId).onBookUpdate(instrumentId, book));
+        marketData.setStateListener(this::onFeedStateChanged);
     }
 
     /**
@@ -119,6 +121,13 @@ public final class TradingEngine {
         }
     }
 
+    /** A stale feed means we are blind: take our quotes out of the market (cancels are always allowed). */
+    private void onFeedStateChanged(int instrumentId, FeedState state) {
+        if (state == FeedState.STALE) {
+            strategies.get(instrumentId).pullQuotes();
+        }
+    }
+
     private void routeExecutionReport(ExecutionReport report) {
         MarketMakingStrategy strategy = strategies.get(report.instrumentId());
         if (strategy != null) {
@@ -138,6 +147,11 @@ public final class TradingEngine {
     /** Sequence of the last market-data event the exchange published for an instrument. */
     public long lastMarketDataSequence(int instrumentId) {
         return exchange.lastSequence(instrumentId);
+    }
+
+    /** State of our market-data feed for an instrument. */
+    public FeedState feedState(int instrumentId) {
+        return marketData.state(instrumentId);
     }
 
     /** Our local copy of an instrument's book, rebuilt from market data. */
@@ -160,7 +174,7 @@ public final class TradingEngine {
 
     public EngineStats stats() {
         return new EngineStats(marketEvents, requests, tradeLog.totalTrades(), tradeLog.totalVolume(),
-                orders.ordersSent(), orders.riskRejects());
+                orders.ordersSent(), orders.riskRejects(), marketData.gapsDetected());
     }
 
     /** Checksum of the exchange books, the trade history and our positions (see {@link StateChecksum}). */

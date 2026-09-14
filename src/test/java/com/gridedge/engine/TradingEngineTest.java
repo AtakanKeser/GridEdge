@@ -7,6 +7,7 @@ import com.gridedge.book.TreeMapOrderBook;
 import com.gridedge.domain.Instrument;
 import com.gridedge.domain.Side;
 import com.gridedge.exchange.NewOrderRequest;
+import com.gridedge.marketdata.FeedState;
 import com.gridedge.risk.RiskLimits;
 import com.gridedge.simulation.MarketEventGenerator;
 import com.gridedge.simulation.SimulatedInstrument;
@@ -72,6 +73,30 @@ class TradingEngineTest {
         assertTrue(stats.strategyOrders() > 100, "strategy orders: " + stats.strategyOrders());
         assertTrue(engine.positions().tradedVolume(1) > 0);
         assertEquals(Books.contents(engine.exchangeBook(1)), Books.contents(engine.localBook(1)));
+    }
+
+    @Test
+    void aLostMarketDataMessageStopsTradingOnThatInstrument() {
+        // The feed filter loses the 3rd market-data message of the instrument: our own bid.
+        TradingEngine lossy = new TradingEngine(new EngineConfig(List.of(DK1), TreeMapOrderBook::new,
+                RiskLimits.defaults(), new StrategyConfig(10, 5, 1, 50),
+                gateway -> event -> {
+                    if (event.sequence() != 3) {
+                        gateway.onMarketData(event);
+                    }
+                }));
+        lossy.onMarketEvent(new NewOrderRequest(1_001, 1, 1, Side.BUY, 4_980, 10));
+        lossy.onMarketEvent(new NewOrderRequest(1_001, 2, 1, Side.SELL, 5_020, 10));
+
+        assertEquals(FeedState.STALE, lossy.feedState(1));
+        assertEquals(1, lossy.stats().feedGaps());
+        // The strategy pulled its quotes as soon as the gap was seen.
+        assertEquals(4_980, lossy.exchangeBook(1).bestBid());
+        assertEquals(5_020, lossy.exchangeBook(1).bestAsk());
+
+        lossy.onMarketEvent(new NewOrderRequest(1_001, 3, 1, Side.SELL, 5_000, 10));
+
+        assertEquals(2, lossy.stats().strategyOrders()); // no new quotes while blind
     }
 
     private void marketOrder(Side side, long priceTicks, long quantity) {
