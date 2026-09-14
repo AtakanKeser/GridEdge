@@ -18,6 +18,9 @@ import java.util.function.Supplier;
  * <ul>
  *   <li>Each event carries a sequence number. Events must arrive in order ({@code last + 1});
  *       duplicates and old events are ignored.</li>
+ *   <li>A missing sequence number means a lost message: the gateway can no longer trust the book,
+ *       marks the instrument {@link FeedState#STALE} and stops applying its events. The risk engine
+ *       blocks new orders for stale instruments (see {@link #isLive(int)}).</li>
  *   <li>Book changes are conflated: a listener hears about a changed book once per
  *       {@link #flushUpdates()}, so it never sees a half-applied state (e.g. in the middle of an
  *       order sweeping several price levels).</li>
@@ -33,6 +36,8 @@ public final class MarketDataGateway implements MarketDataListener {
     private final Map<Integer, InstrumentFeed> feeds = new HashMap<>();
     private final List<InstrumentFeed> changedFeeds = new ArrayList<>();
     private BookUpdateListener listener = (instrumentId, book) -> { };
+    private FeedStateListener stateListener = (instrumentId, state) -> { };
+    private long gapsDetected;
 
     public MarketDataGateway(Supplier<OrderBook> bookFactory) {
         this.bookFactory = Objects.requireNonNull(bookFactory, "bookFactory");
@@ -47,22 +52,26 @@ public final class MarketDataGateway implements MarketDataListener {
         this.listener = Objects.requireNonNull(listener, "listener");
     }
 
+    public void setStateListener(FeedStateListener stateListener) {
+        this.stateListener = Objects.requireNonNull(stateListener, "stateListener");
+    }
+
     @Override
     public void onMarketData(MarketDataEvent event) {
         InstrumentFeed feed = feeds.get(event.instrumentId());
-        if (feed == null || event.sequence() <= feed.lastSequence) {
-            return; // not subscribed, or a duplicate / old message
+        if (feed == null || feed.state == FeedState.STALE || event.sequence() <= feed.lastSequence) {
+            return; // not subscribed, stale, or a duplicate / old message
         }
-        long expected = feed.lastSequence + 1;
-        if (event.sequence() != expected) {
-            throw new IllegalStateException("sequence gap on instrument " + event.instrumentId()
-                    + ": expected " + expected + " but got " + event.sequence());
+        if (event.sequence() != feed.lastSequence + 1) {
+            gapsDetected++; // at least one message was lost
+            changeState(feed, FeedState.STALE);
+            return;
         }
-        feed.apply(event);
-        if (!feed.changed) {
-            feed.changed = true;
-            changedFeeds.add(feed);
+        if (!feed.apply(event)) {
+            changeState(feed, FeedState.STALE); // the event does not fit the book we have
+            return;
         }
+        markChanged(feed);
     }
 
     /** Tells the listener about every book that changed since the last flush, once each. */
@@ -74,6 +83,21 @@ public final class MarketDataGateway implements MarketDataListener {
             listener.onBookUpdate(feed.instrumentId, feed.book);
         }
         changedFeeds.clear();
+    }
+
+    /** True if the instrument's book is in sync with the exchange and safe to trade on. */
+    public boolean isLive(int instrumentId) {
+        InstrumentFeed feed = feeds.get(instrumentId);
+        return feed != null && feed.state == FeedState.LIVE;
+    }
+
+    public FeedState state(int instrumentId) {
+        return feed(instrumentId).state;
+    }
+
+    /** Number of sequence gaps (lost messages) seen on all instruments. */
+    public long gapsDetected() {
+        return gapsDetected;
     }
 
     /** Read-only view of the local book of an instrument. */
@@ -98,6 +122,20 @@ public final class MarketDataGateway implements MarketDataListener {
                 feed.lastTradePriceTicks);
     }
 
+    private void markChanged(InstrumentFeed feed) {
+        if (!feed.changed) {
+            feed.changed = true;
+            changedFeeds.add(feed);
+        }
+    }
+
+    private void changeState(InstrumentFeed feed, FeedState state) {
+        if (feed.state != state) {
+            feed.state = state;
+            stateListener.onFeedStateChanged(feed.instrumentId, state);
+        }
+    }
+
     private InstrumentFeed feed(int instrumentId) {
         InstrumentFeed feed = feeds.get(instrumentId);
         if (feed == null) {
@@ -113,6 +151,7 @@ public final class MarketDataGateway implements MarketDataListener {
         final OrderBook book;
         long lastSequence;
         long lastTradePriceTicks = Prices.NO_PRICE;
+        FeedState state = FeedState.LIVE;
         boolean changed; // changed since the last flush
 
         InstrumentFeed(int instrumentId, OrderBook book) {
@@ -120,28 +159,32 @@ public final class MarketDataGateway implements MarketDataListener {
             this.book = book;
         }
 
-        void apply(MarketDataEvent event) {
+        /** Applies an event; returns false (changing nothing) if it does not match the book. */
+        boolean apply(MarketDataEvent event) {
             switch (event.type()) {
                 case ADD -> {
-                    requireState(!book.contains(event.orderId()), event);
+                    if (book.contains(event.orderId())) {
+                        return false;
+                    }
                     book.add(new Order(event.orderId(), ANONYMOUS, 0, instrumentId, event.side(),
                             event.priceTicks(), event.quantity()));
                 }
                 case MODIFY -> {
                     Order order = book.find(event.orderId());
-                    requireState(order != null && event.quantity() < order.remainingQuantity(), event);
+                    if (order == null || event.quantity() >= order.remainingQuantity()) {
+                        return false;
+                    }
                     book.reduce(event.orderId(), order.remainingQuantity() - event.quantity());
                 }
-                case DELETE -> requireState(book.remove(event.orderId()) != null, event);
+                case DELETE -> {
+                    if (book.remove(event.orderId()) == null) {
+                        return false;
+                    }
+                }
                 case TRADE -> lastTradePriceTicks = event.priceTicks();
             }
             lastSequence = event.sequence();
-        }
-
-        private static void requireState(boolean consistent, MarketDataEvent event) {
-            if (!consistent) {
-                throw new IllegalStateException("event does not match the local book: " + event);
-            }
+            return true;
         }
     }
 }

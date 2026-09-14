@@ -86,19 +86,54 @@ class MarketDataGatewayTest {
     }
 
     @Test
-    void stopsAtASequenceGap() {
+    void aSequenceGapMakesTheFeedStale() {
         gateway.onMarketData(MarketDataEvent.add(DK1, 1, 11, Side.BUY, 4_980, 10));
 
-        MarketDataEvent afterGap = MarketDataEvent.add(DK1, 3, 13, Side.BUY, 4_970, 10);
+        gateway.onMarketData(MarketDataEvent.add(DK1, 3, 13, Side.BUY, 4_970, 10)); // 2 was lost
 
-        assertThrows(IllegalStateException.class, () -> gateway.onMarketData(afterGap));
+        assertEquals(FeedState.STALE, gateway.state(DK1));
+        assertFalse(gateway.isLive(DK1));
+        assertEquals(1, gateway.gapsDetected());
+        assertEquals(1, gateway.lastSequence(DK1));
+        assertEquals(1, gateway.book(DK1).orderCount()); // nothing after the gap was applied
     }
 
     @Test
-    void refusesEventsThatDoNotMatchTheLocalBook() {
-        MarketDataEvent modifyUnknown = MarketDataEvent.modify(DK1, 1, 99, Side.BUY, 4_980, 5);
+    void staleFeedIgnoresFurtherEventsUntilRecovered() {
+        gateway.onMarketData(MarketDataEvent.add(DK1, 2, 12, Side.BUY, 4_970, 10)); // 1 was lost
 
-        assertThrows(IllegalStateException.class, () -> gateway.onMarketData(modifyUnknown));
+        gateway.onMarketData(MarketDataEvent.add(DK1, 3, 13, Side.BUY, 4_960, 10));
+
+        assertTrue(gateway.book(DK1).isEmpty());
+        assertEquals(FeedState.STALE, gateway.state(DK1));
+    }
+
+    @Test
+    void aGapOnOneInstrumentDoesNotAffectTheOthers() {
+        gateway.onMarketData(MarketDataEvent.add(DK1, 2, 12, Side.BUY, 4_970, 10));
+
+        gateway.onMarketData(MarketDataEvent.add(DK2, 1, 21, Side.SELL, 5_000, 1));
+
+        assertTrue(gateway.isLive(DK2));
+        assertEquals(1, gateway.book(DK2).orderCount());
+    }
+
+    @Test
+    void eventsThatDoNotMatchTheLocalBookMakeTheFeedStale() {
+        gateway.onMarketData(MarketDataEvent.modify(DK1, 1, 99, Side.BUY, 4_980, 5)); // unknown order
+
+        assertEquals(FeedState.STALE, gateway.state(DK1));
+    }
+
+    @Test
+    void tellsTheStateListenerOnceWhenTheFeedGoesStale() {
+        List<String> changes = new ArrayList<>();
+        gateway.setStateListener((instrumentId, state) -> changes.add(instrumentId + " " + state));
+
+        gateway.onMarketData(MarketDataEvent.add(DK1, 2, 12, Side.BUY, 4_970, 10));
+        gateway.onMarketData(MarketDataEvent.add(DK1, 4, 14, Side.BUY, 4_970, 10));
+
+        assertEquals(List.of("1 STALE"), changes);
     }
 
     @Test
