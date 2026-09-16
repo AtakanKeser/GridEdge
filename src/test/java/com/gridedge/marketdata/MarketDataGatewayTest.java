@@ -137,6 +137,89 @@ class MarketDataGatewayTest {
     }
 
     @Test
+    void doesNotPublishABookThatWentStaleBeforeTheFlush() {
+        gateway.onMarketData(MarketDataEvent.add(DK1, 1, 11, Side.BUY, 4_980, 10));
+        gateway.onMarketData(MarketDataEvent.add(DK1, 3, 13, Side.BUY, 4_960, 10)); // gap
+
+        gateway.flushUpdates();
+
+        assertTrue(updatedInstruments.isEmpty());
+    }
+
+    @Test
+    void asksForASnapshotWhenItLosesAMessage() {
+        List<Integer> requests = new ArrayList<>();
+        gateway.setSnapshotRequester(requests::add);
+        gateway.onMarketData(MarketDataEvent.add(DK1, 1, 11, Side.BUY, 4_980, 10));
+
+        gateway.onMarketData(MarketDataEvent.add(DK1, 3, 13, Side.BUY, 4_960, 10)); // 2 was lost
+
+        assertEquals(List.of(DK1), requests);
+    }
+
+    @Test
+    void recoversFromASnapshotAndAppliesTheEventsBufferedAfterIt() {
+        gateway.onMarketData(MarketDataEvent.add(DK1, 1, 11, Side.BUY, 4_980, 10));
+        gateway.onMarketData(MarketDataEvent.add(DK1, 3, 13, Side.BUY, 4_960, 10)); // 2 was lost
+        // While the snapshot is on its way, the feed goes on:
+        gateway.onMarketData(MarketDataEvent.add(DK1, 4, 14, Side.SELL, 5_010, 5));
+        gateway.onMarketData(MarketDataEvent.delete(DK1, 5, 11, Side.BUY, 4_980));
+        BookSnapshot snapshotAt3 = new BookSnapshot(DK1, 3, List.of(
+                new SnapshotOrder(11, Side.BUY, 4_980, 10),
+                new SnapshotOrder(12, Side.BUY, 4_970, 10),
+                new SnapshotOrder(13, Side.BUY, 4_960, 10)));
+
+        gateway.onSnapshot(snapshotAt3);
+
+        assertTrue(gateway.isLive(DK1));
+        assertEquals(5, gateway.lastSequence(DK1));
+        assertEquals(List.of("BUY 4970 10 #12", "BUY 4960 10 #13", "SELL 5010 5 #14"), Books.contents(gateway.book(DK1)));
+        assertEquals(1, gateway.recoveries());
+    }
+
+    @Test
+    void staysStaleWhileEventsAfterTheSnapshotAreMissingToo() {
+        List<Integer> requests = new ArrayList<>();
+        gateway.setSnapshotRequester(requests::add);
+        gateway.onMarketData(MarketDataEvent.add(DK1, 1, 11, Side.BUY, 4_980, 10));
+        gateway.onMarketData(MarketDataEvent.add(DK1, 3, 13, Side.BUY, 4_960, 10)); // 2 was lost
+        gateway.onMarketData(MarketDataEvent.add(DK1, 6, 16, Side.BUY, 4_950, 10)); // 4 and 5 lost too
+
+        gateway.onSnapshot(new BookSnapshot(DK1, 3, List.of(new SnapshotOrder(11, Side.BUY, 4_980, 10))));
+
+        assertEquals(FeedState.STALE, gateway.state(DK1));
+        assertEquals(List.of(DK1, DK1), requests); // asked again
+
+        gateway.onSnapshot(new BookSnapshot(DK1, 6, List.of(new SnapshotOrder(16, Side.BUY, 4_950, 10))));
+
+        assertTrue(gateway.isLive(DK1));
+        assertEquals(List.of("BUY 4950 10 #16"), Books.contents(gateway.book(DK1)));
+    }
+
+    @Test
+    void ignoresSnapshotsForALiveFeed() {
+        gateway.onMarketData(MarketDataEvent.add(DK1, 1, 11, Side.BUY, 4_980, 10));
+
+        gateway.onSnapshot(new BookSnapshot(DK1, 7, List.of()));
+
+        assertEquals(1, gateway.book(DK1).orderCount());
+        assertEquals(1, gateway.lastSequence(DK1));
+    }
+
+    @Test
+    void publishesTheRebuiltBookAndTheLiveStateAfterRecovery() {
+        List<String> changes = new ArrayList<>();
+        gateway.setStateListener((instrumentId, state) -> changes.add(instrumentId + " " + state));
+        gateway.onMarketData(MarketDataEvent.add(DK1, 2, 12, Side.BUY, 4_970, 10)); // 1 was lost
+
+        gateway.onSnapshot(new BookSnapshot(DK1, 2, List.of(new SnapshotOrder(12, Side.BUY, 4_970, 10))));
+        gateway.flushUpdates();
+
+        assertEquals(List.of("1 STALE", "1 LIVE"), changes);
+        assertEquals(List.of(DK1), updatedInstruments);
+    }
+
+    @Test
     void notifiesOncePerFlushAndOnlyForChangedBooks() {
         gateway.onMarketData(MarketDataEvent.add(DK1, 1, 11, Side.BUY, 4_980, 10));
         gateway.onMarketData(MarketDataEvent.add(DK1, 2, 12, Side.BUY, 4_970, 10));

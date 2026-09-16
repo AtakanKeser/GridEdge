@@ -21,6 +21,10 @@ import java.util.function.Supplier;
  *   <li>A missing sequence number means a lost message: the gateway can no longer trust the book,
  *       marks the instrument {@link FeedState#STALE} and stops applying its events. The risk engine
  *       blocks new orders for stale instruments (see {@link #isLive(int)}).</li>
+ *   <li>Recovery: the gateway asks for a full snapshot of the book and buffers every event that
+ *       arrives in the meantime. When the snapshot comes, the book is rebuilt from it, buffered
+ *       events that are already part of the snapshot are dropped, the newer ones are applied, and
+ *       the feed is live again.</li>
  *   <li>Book changes are conflated: a listener hears about a changed book once per
  *       {@link #flushUpdates()}, so it never sees a half-applied state (e.g. in the middle of an
  *       order sweeping several price levels).</li>
@@ -37,7 +41,9 @@ public final class MarketDataGateway implements MarketDataListener {
     private final List<InstrumentFeed> changedFeeds = new ArrayList<>();
     private BookUpdateListener listener = (instrumentId, book) -> { };
     private FeedStateListener stateListener = (instrumentId, state) -> { };
+    private SnapshotRequester snapshotRequester = instrumentId -> { };
     private long gapsDetected;
+    private long recoveries;
 
     public MarketDataGateway(Supplier<OrderBook> bookFactory) {
         this.bookFactory = Objects.requireNonNull(bookFactory, "bookFactory");
@@ -56,31 +62,71 @@ public final class MarketDataGateway implements MarketDataListener {
         this.stateListener = Objects.requireNonNull(stateListener, "stateListener");
     }
 
+    public void setSnapshotRequester(SnapshotRequester snapshotRequester) {
+        this.snapshotRequester = Objects.requireNonNull(snapshotRequester, "snapshotRequester");
+    }
+
     @Override
     public void onMarketData(MarketDataEvent event) {
         InstrumentFeed feed = feeds.get(event.instrumentId());
-        if (feed == null || feed.state == FeedState.STALE || event.sequence() <= feed.lastSequence) {
-            return; // not subscribed, stale, or a duplicate / old message
+        if (feed == null || event.sequence() <= feed.lastSequence) {
+            return; // not subscribed, or a duplicate / old message
+        }
+        if (feed.state == FeedState.STALE) {
+            feed.buffered.add(event); // kept until the snapshot arrives
+            return;
         }
         if (event.sequence() != feed.lastSequence + 1) {
             gapsDetected++; // at least one message was lost
-            changeState(feed, FeedState.STALE);
+            startRecovery(feed, event);
             return;
         }
         if (!feed.apply(event)) {
-            changeState(feed, FeedState.STALE); // the event does not fit the book we have
+            startRecovery(feed, event); // the event does not fit the book we have
             return;
         }
         markChanged(feed);
     }
 
-    /** Tells the listener about every book that changed since the last flush, once each. */
+    /**
+     * Rebuilds a stale book from a snapshot and applies the buffered events that came after it.
+     * If those events still have a hole, the feed stays stale and another snapshot is requested.
+     */
+    public void onSnapshot(BookSnapshot snapshot) {
+        InstrumentFeed feed = feeds.get(snapshot.instrumentId());
+        if (feed == null || feed.state != FeedState.STALE) {
+            return; // nothing to recover
+        }
+        feed.rebuild(bookFactory.get(), snapshot);
+        List<MarketDataEvent> buffered = feed.takeBuffered();
+        for (int i = 0; i < buffered.size(); i++) {
+            MarketDataEvent event = buffered.get(i);
+            if (event.sequence() <= feed.lastSequence) {
+                continue; // already contained in the snapshot
+            }
+            if (event.sequence() != feed.lastSequence + 1 || !feed.apply(event)) {
+                feed.buffered.addAll(buffered.subList(i, buffered.size()));
+                snapshotRequester.requestSnapshot(feed.instrumentId);
+                return;
+            }
+        }
+        recoveries++;
+        changeState(feed, FeedState.LIVE);
+        markChanged(feed); // listeners see the rebuilt book at the next flush
+    }
+
+    /**
+     * Tells the listener about every book that changed since the last flush, once each. Books that
+     * went stale in the meantime are not published: nobody should act on them.
+     */
     public void flushUpdates() {
         // Index loop: a listener may cause more changes, which are then handled in the same flush.
         for (int i = 0; i < changedFeeds.size(); i++) {
             InstrumentFeed feed = changedFeeds.get(i);
             feed.changed = false;
-            listener.onBookUpdate(feed.instrumentId, feed.book);
+            if (feed.state == FeedState.LIVE) {
+                listener.onBookUpdate(feed.instrumentId, feed.book);
+            }
         }
         changedFeeds.clear();
     }
@@ -98,6 +144,11 @@ public final class MarketDataGateway implements MarketDataListener {
     /** Number of sequence gaps (lost messages) seen on all instruments. */
     public long gapsDetected() {
         return gapsDetected;
+    }
+
+    /** Number of times a stale book was rebuilt from a snapshot and went live again. */
+    public long recoveries() {
+        return recoveries;
     }
 
     /** Read-only view of the local book of an instrument. */
@@ -129,6 +180,13 @@ public final class MarketDataGateway implements MarketDataListener {
         }
     }
 
+    /** The book can no longer be trusted: stop trading, keep the event and ask for a snapshot. */
+    private void startRecovery(InstrumentFeed feed, MarketDataEvent event) {
+        feed.buffered.add(event);
+        changeState(feed, FeedState.STALE);
+        snapshotRequester.requestSnapshot(feed.instrumentId);
+    }
+
     private void changeState(InstrumentFeed feed, FeedState state) {
         if (feed.state != state) {
             feed.state = state;
@@ -148,15 +206,32 @@ public final class MarketDataGateway implements MarketDataListener {
     private static final class InstrumentFeed {
 
         final int instrumentId;
-        final OrderBook book;
+        OrderBook book;
         long lastSequence;
         long lastTradePriceTicks = Prices.NO_PRICE;
         FeedState state = FeedState.LIVE;
         boolean changed; // changed since the last flush
+        List<MarketDataEvent> buffered = new ArrayList<>(); // events received while stale
 
         InstrumentFeed(int instrumentId, OrderBook book) {
             this.instrumentId = instrumentId;
             this.book = book;
+        }
+
+        /** Replaces the book with the snapshot's contents. */
+        void rebuild(OrderBook freshBook, BookSnapshot snapshot) {
+            book = freshBook;
+            for (SnapshotOrder order : snapshot.orders()) {
+                book.add(new Order(order.orderId(), ANONYMOUS, 0, instrumentId, order.side(),
+                        order.priceTicks(), order.quantity()));
+            }
+            lastSequence = snapshot.sequence();
+        }
+
+        List<MarketDataEvent> takeBuffered() {
+            List<MarketDataEvent> events = buffered;
+            buffered = new ArrayList<>();
+            return events;
         }
 
         /** Applies an event; returns false (changing nothing) if it does not match the book. */
