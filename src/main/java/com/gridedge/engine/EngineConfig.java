@@ -19,13 +19,20 @@ import java.util.function.UnaryOperator;
  * @param strategyConfig settings of the market maker running on every instrument
  * @param feedFilter     wraps our market-data gateway before it is connected to the exchange feed,
  *                       e.g. to simulate lost messages; {@code UnaryOperator.identity()} for none
+ * @param snapshotDelay  how many market events of an instrument pass before a requested snapshot
+ *                       arrives, so that recovery has to buffer the events published meanwhile
  */
 public record EngineConfig(
         List<Instrument> instruments,
         Supplier<OrderBook> bookFactory,
         RiskLimits riskLimits,
         StrategyConfig strategyConfig,
-        UnaryOperator<MarketDataListener> feedFilter) {
+        UnaryOperator<MarketDataListener> feedFilter,
+        int snapshotDelay) {
+
+    /** Snapshot delay used unless configured otherwise. */
+    public static final int DEFAULT_SNAPSHOT_DELAY = 2;
+
 
     public EngineConfig {
         instruments = List.copyOf(instruments);
@@ -33,11 +40,14 @@ public record EngineConfig(
         Objects.requireNonNull(riskLimits, "riskLimits");
         Objects.requireNonNull(strategyConfig, "strategyConfig");
         Objects.requireNonNull(feedFilter, "feedFilter");
+        if (snapshotDelay < 1) {
+            throw new IllegalArgumentException("snapshot delay must be at least one market event");
+        }
     }
 
     /** Engine with a perfect market-data feed. */
     public EngineConfig(List<Instrument> instruments, Supplier<OrderBook> bookFactory, RiskLimits riskLimits,
                         StrategyConfig strategyConfig) {
-        this(instruments, bookFactory, riskLimits, strategyConfig, UnaryOperator.identity());
+        this(instruments, bookFactory, riskLimits, strategyConfig, UnaryOperator.identity(), DEFAULT_SNAPSHOT_DELAY);
     }
 }

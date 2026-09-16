@@ -10,6 +10,7 @@ package com.gridedge.engine;
  * @param strategyOrders orders our strategies sent after passing risk
  * @param riskRejects    orders our risk engine stopped
  * @param feedGaps       sequence gaps (lost market-data messages) our gateway detected
+ * @param recoveries     stale books rebuilt from a snapshot
  */
 public record EngineStats(
         long marketEvents,
@@ -18,5 +19,6 @@ public record EngineStats(
         long tradedVolume,
         long strategyOrders,
         long riskRejects,
-        long feedGaps) {
+        long feedGaps,
+        long recoveries) {
 }

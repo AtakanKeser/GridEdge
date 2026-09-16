@@ -11,6 +11,7 @@ import com.gridedge.marketdata.FeedState;
 import com.gridedge.risk.RiskLimits;
 import com.gridedge.simulation.MarketEventGenerator;
 import com.gridedge.simulation.SimulatedInstrument;
+import com.gridedge.simulation.SimulationConfig;
 import com.gridedge.strategy.StrategyConfig;
 import com.gridedge.testutil.Books;
 import java.util.List;
@@ -84,7 +85,7 @@ class TradingEngineTest {
                     if (event.sequence() != 3) {
                         gateway.onMarketData(event);
                     }
-                }));
+                }, EngineConfig.DEFAULT_SNAPSHOT_DELAY));
         lossy.onMarketEvent(new NewOrderRequest(1_001, 1, 1, Side.BUY, 4_980, 10));
         lossy.onMarketEvent(new NewOrderRequest(1_001, 2, 1, Side.SELL, 5_020, 10));
 
@@ -97,6 +98,49 @@ class TradingEngineTest {
         lossy.onMarketEvent(new NewOrderRequest(1_001, 3, 1, Side.SELL, 5_000, 10));
 
         assertEquals(2, lossy.stats().strategyOrders()); // no new quotes while blind
+    }
+
+    @Test
+    void recoversFromASnapshotAndStartsQuotingAgain() {
+        TradingEngine lossy = new TradingEngine(new EngineConfig(List.of(DK1), TreeMapOrderBook::new,
+                RiskLimits.defaults(), new StrategyConfig(10, 5, 1, 50),
+                gateway -> event -> {
+                    if (event.sequence() != 3) {
+                        gateway.onMarketData(event);
+                    }
+                }, 2));
+        lossy.onMarketEvent(new NewOrderRequest(1_001, 1, 1, Side.BUY, 4_980, 10));
+        lossy.onMarketEvent(new NewOrderRequest(1_001, 2, 1, Side.SELL, 5_020, 10)); // gap: snapshot requested
+        lossy.onMarketEvent(new NewOrderRequest(1_001, 3, 1, Side.SELL, 5_030, 10)); // still on its way
+
+        assertEquals(FeedState.STALE, lossy.feedState(1));
+
+        lossy.onMarketEvent(new NewOrderRequest(1_001, 4, 1, Side.BUY, 4_970, 10)); // snapshot arrives first
+
+        assertEquals(FeedState.LIVE, lossy.feedState(1));
+        assertEquals(1, lossy.stats().recoveries());
+        assertEquals(4_990, lossy.exchangeBook(1).bestBid()); // quoting again
+        assertEquals(Books.contents(lossy.exchangeBook(1)), Books.contents(lossy.localBook(1)));
+    }
+
+    @Test
+    void localBooksMatchTheExchangeAfterRecoveringFromRandomLosses() {
+        SimulationConfig config = SimulationConfig.defaults(5, 20_000).withFeedLossRate(0.002);
+        TradingEngine lossy = new TradingEngine(config.engineConfig());
+        MarketEventGenerator generator = new MarketEventGenerator(config.seed(), config.instruments(), config.participants());
+
+        for (int i = 0; i < config.events(); i++) {
+            lossy.onMarketEvent(generator.next());
+        }
+        lossy.completeRecoveries();
+
+        assertTrue(lossy.stats().feedGaps() > 10, "gaps: " + lossy.stats().feedGaps());
+        assertTrue(lossy.stats().recoveries() > 10, "recoveries: " + lossy.stats().recoveries());
+        for (Instrument instrument : lossy.instruments()) {
+            assertEquals(FeedState.LIVE, lossy.feedState(instrument.id()));
+            assertEquals(Books.contents(lossy.exchangeBook(instrument.id())),
+                    Books.contents(lossy.localBook(instrument.id())), instrument.symbol());
+        }
     }
 
     private void marketOrder(Side side, long priceTicks, long quantity) {
