@@ -17,8 +17,10 @@ import com.gridedge.domain.Prices;
 import com.gridedge.domain.RejectReason;
 import com.gridedge.domain.Side;
 import com.gridedge.domain.Trade;
+import com.gridedge.marketdata.BookSnapshot;
 import com.gridedge.marketdata.MarketDataEvent;
 import com.gridedge.marketdata.MarketDataType;
+import com.gridedge.marketdata.SnapshotOrder;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
@@ -274,6 +276,30 @@ class SimulatedExchangeTest {
         assertEquals(bobReports.get(0).orderId(), first.sellOrderId());
         assertEquals(aliceReports.get(0).orderId(), first.buyOrderId());
         assertEquals(List.of(5_000L, 5_010L), trades.stream().map(Trade::priceTicks).toList());
+    }
+
+    @Test
+    void snapshotHoldsEveryRestingOrderAndTheFeedSequence() {
+        newOrder(ALICE, 1, DK1, Side.BUY, "49.80", 10);
+        newOrder(ALICE, 2, DK1, Side.BUY, "49.90", 3);
+        newOrder(BOB, 7, DK1, Side.SELL, "50.10", 8);
+        newOrder(BOB, 8, DK1, Side.SELL, "49.90", 1); // partially fills the 49.90 bid
+
+        BookSnapshot snapshot = exchange.snapshot(DK1);
+
+        assertEquals(DK1, snapshot.instrumentId());
+        assertEquals(exchange.lastSequence(DK1), snapshot.sequence());
+        assertEquals(List.of(
+                new SnapshotOrder(aliceReports.get(1).orderId(), Side.BUY, 4_990, 2),
+                new SnapshotOrder(aliceReports.get(0).orderId(), Side.BUY, 4_980, 10),
+                new SnapshotOrder(bobReports.get(0).orderId(), Side.SELL, 5_010, 8)), snapshot.orders());
+    }
+
+    @Test
+    void snapshotsCannotBeTakenInTheMiddleOfARequest() {
+        exchange.connect(ALICE, report -> exchange.snapshot(DK1));
+
+        assertThrows(IllegalStateException.class, () -> newOrder(ALICE, 1, DK1, Side.BUY, "49.80", 10));
     }
 
     @Test

@@ -13,9 +13,11 @@ import com.gridedge.domain.Prices;
 import com.gridedge.domain.RejectReason;
 import com.gridedge.domain.Side;
 import com.gridedge.domain.Trade;
+import com.gridedge.marketdata.BookSnapshot;
 import com.gridedge.marketdata.MarketDataEvent;
 import com.gridedge.marketdata.MarketDataListener;
 import com.gridedge.marketdata.MarketDataPublisher;
+import com.gridedge.marketdata.SnapshotOrder;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -108,6 +110,25 @@ public final class SimulatedExchange {
     /** Sequence number of the last market-data event published for an instrument. */
     public long lastSequence(int instrumentId) {
         return state(instrumentId).marketData.lastSequence();
+    }
+
+    /**
+     * Full snapshot of an instrument's book with the feed sequence it corresponds to. It must be
+     * taken between requests: in the middle of one the book is ahead of the published feed.
+     */
+    public BookSnapshot snapshot(int instrumentId) {
+        if (processing) {
+            throw new IllegalStateException("snapshots can only be taken between requests");
+        }
+        InstrumentState state = state(instrumentId);
+        BookView book = state.engine.book();
+        List<SnapshotOrder> orders = new ArrayList<>(book.orderCount());
+        for (Side side : Side.values()) {
+            for (Order order : book.orders(side)) {
+                orders.add(new SnapshotOrder(order.orderId(), side, order.priceTicks(), order.remainingQuantity()));
+            }
+        }
+        return new BookSnapshot(instrumentId, state.marketData.lastSequence(), orders);
     }
 
     private InstrumentState state(int instrumentId) {
