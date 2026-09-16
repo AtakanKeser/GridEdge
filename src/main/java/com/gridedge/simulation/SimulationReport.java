@@ -22,6 +22,8 @@ public final class SimulationReport {
         line(out, "trades", f("%,d", stats.trades()));
         line(out, "traded volume", f("%,d MWh", stats.tradedVolume()));
         line(out, "strategy orders", f("%,d (risk rejects: %,d)", stats.strategyOrders(), stats.riskRejects()));
+        line(out, "market-data loss", f("%.4f%% of messages: %,d gaps, %,d snapshot recoveries",
+                config.feedLossRate() * 100, stats.feedGaps(), stats.recoveries()));
         line(out, "net position", f("%+,d MWh", result.netPosition()));
         line(out, "realized PnL", "€" + Prices.format(result.realizedPnlCents()));
         line(out, "state checksum", StateChecksum.hex(result.checksum()));

@@ -5,12 +5,14 @@ import com.gridedge.domain.BiddingZone;
 import com.gridedge.domain.Instrument;
 import com.gridedge.domain.Prices;
 import com.gridedge.engine.EngineConfig;
+import com.gridedge.marketdata.MarketDataListener;
 import com.gridedge.risk.RiskLimits;
 import com.gridedge.strategy.StrategyConfig;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.UnaryOperator;
 
 /**
  * Settings of one simulation run.
@@ -22,6 +24,7 @@ import java.util.Objects;
  * @param bookType       order book implementation
  * @param riskLimits     limits of our trading system
  * @param strategyConfig settings of our market maker
+ * @param feedLossRate   share of market-data messages lost on the way to our gateway (0 = none)
  */
 public record SimulationConfig(
         long seed,
@@ -30,7 +33,8 @@ public record SimulationConfig(
         int participants,
         BookType bookType,
         RiskLimits riskLimits,
-        StrategyConfig strategyConfig) {
+        StrategyConfig strategyConfig,
+        double feedLossRate) {
 
     private static final LocalDateTime DELIVERY_DAY = LocalDateTime.of(2026, 10, 1, 0, 0);
 
@@ -42,6 +46,9 @@ public record SimulationConfig(
         Objects.requireNonNull(bookType, "bookType");
         Objects.requireNonNull(riskLimits, "riskLimits");
         Objects.requireNonNull(strategyConfig, "strategyConfig");
+        if (feedLossRate < 0 || feedLossRate > 1) {
+            throw new IllegalArgumentException("feed loss rate must be between 0 and 1");
+        }
     }
 
     /**
@@ -51,21 +58,32 @@ public record SimulationConfig(
      */
     public static SimulationConfig defaults(long seed, long events) {
         return new SimulationConfig(seed, events, defaultInstruments(), 8, BookType.TREE_MAP,
-                RiskLimits.defaults(), StrategyConfig.defaults());
+                RiskLimits.defaults(), StrategyConfig.defaults(), 0);
     }
 
     public SimulationConfig withEvents(long newEvents) {
-        return new SimulationConfig(seed, newEvents, instruments, participants, bookType, riskLimits, strategyConfig);
+        return new SimulationConfig(seed, newEvents, instruments, participants, bookType, riskLimits, strategyConfig,
+                feedLossRate);
     }
 
     public SimulationConfig withBookType(BookType newBookType) {
-        return new SimulationConfig(seed, events, instruments, participants, newBookType, riskLimits, strategyConfig);
+        return new SimulationConfig(seed, events, instruments, participants, newBookType, riskLimits, strategyConfig,
+                feedLossRate);
     }
 
-    /** The engine settings derived from this simulation. */
+    public SimulationConfig withFeedLossRate(double newFeedLossRate) {
+        return new SimulationConfig(seed, events, instruments, participants, bookType, riskLimits, strategyConfig,
+                newFeedLossRate);
+    }
+
+    /** The engine settings derived from this simulation, with a lossy feed if a loss rate is set. */
     public EngineConfig engineConfig() {
         List<Instrument> listed = instruments.stream().map(SimulatedInstrument::instrument).toList();
-        return new EngineConfig(listed, bookType::create, riskLimits, strategyConfig);
+        UnaryOperator<MarketDataListener> feedFilter = feedLossRate == 0
+                ? UnaryOperator.identity()
+                : gateway -> new LossyFeed(gateway, feedLossRate, seed);
+        return new EngineConfig(listed, bookType::create, riskLimits, strategyConfig, feedFilter,
+                EngineConfig.DEFAULT_SNAPSHOT_DELAY);
     }
 
     private static List<SimulatedInstrument> defaultInstruments() {

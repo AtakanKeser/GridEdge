@@ -24,6 +24,7 @@ import java.util.Locale;
  * <pre>
  *   ./gradlew run --args="--events 1000000 --seed 42 --book price-ladder"
  *   ./gradlew run --args="--events 1000000 --journal build/run.journal"
+ *   ./gradlew run --args="--events 1000000 --loss 0.0001"
  * </pre>
  * With {@code --journal} the run is recorded, written to a binary journal, read back and replayed,
  * and the replay's state checksum is compared with the live run.
@@ -41,7 +42,9 @@ public final class GridEdgeApp {
         String book = options.getString("book", "tree-map").toUpperCase(Locale.ROOT).replace('-', '_');
         BookType bookType = BookType.valueOf(book);
 
-        SimulationConfig config = SimulationConfig.defaults(seed, events).withBookType(bookType);
+        double loss = Double.parseDouble(options.getString("loss", "0"));
+
+        SimulationConfig config = SimulationConfig.defaults(seed, events).withBookType(bookType).withFeedLossRate(loss);
         String journal = options.getString("journal", null);
         EventRecorder recorder = journal == null ? null : new EventRecorder();
         SimulationResult result = Simulation.run(config, recorder);

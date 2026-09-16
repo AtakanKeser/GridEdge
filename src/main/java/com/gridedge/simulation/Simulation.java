@@ -32,6 +32,7 @@ public final class Simulation {
             engine.onMarketEvent(generator.next());
         }
         long elapsedNanos = System.nanoTime() - start;
+        engine.completeRecoveries(); // snapshots still in flight: local books catch up, no more trading
         return resultOf(engine, elapsedNanos);
     }
 

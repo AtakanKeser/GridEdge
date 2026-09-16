@@ -31,6 +31,19 @@ class SimulationTest {
     }
 
     @Test
+    void lossyMarketDataIsRecoveredAndStillDeterministic() {
+        SimulationConfig lossy = SimulationConfig.defaults(42, 30_000).withFeedLossRate(0.001);
+
+        SimulationResult first = Simulation.run(lossy);
+        SimulationResult second = Simulation.run(lossy);
+
+        assertTrue(first.stats().feedGaps() > 0);
+        assertTrue(first.stats().recoveries() > 0);
+        assertEquals(first.checksum(), second.checksum());
+        assertEquals(first.stats(), second.stats());
+    }
+
+    @Test
     void differentSeedsGiveDifferentResults() {
         SimulationResult first = Simulation.run(SimulationConfig.defaults(1, 20_000));
         SimulationResult second = Simulation.run(SimulationConfig.defaults(2, 20_000));
