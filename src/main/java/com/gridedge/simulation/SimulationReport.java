@@ -12,9 +12,15 @@ public final class SimulationReport {
     }
 
     public static String format(SimulationConfig config, SimulationResult result) {
+        return format(config, result, "single-threaded");
+    }
+
+    /** @param mode how the run was executed, e.g. "single-threaded" or "pipeline" */
+    public static String format(SimulationConfig config, SimulationResult result, String mode) {
         EngineStats stats = result.stats();
         StringBuilder out = new StringBuilder();
         out.append("GridEdge simulation\n");
+        line(out, "mode", mode);
         line(out, "seed", String.valueOf(config.seed()));
         line(out, "order book", config.bookType().toString());
         line(out, "market events", f("%,d", stats.marketEvents()));

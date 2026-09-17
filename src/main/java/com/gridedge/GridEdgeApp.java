@@ -1,6 +1,8 @@
 package com.gridedge;
 
 import com.gridedge.book.BookType;
+import com.gridedge.concurrent.BlockingMessageQueue;
+import com.gridedge.concurrent.PipelinedSimulation;
 import com.gridedge.engine.TradingEngine;
 import com.gridedge.replay.EventJournal;
 import com.gridedge.replay.EventRecorder;
@@ -25,11 +27,16 @@ import java.util.Locale;
  *   ./gradlew run --args="--events 1000000 --seed 42 --book price-ladder"
  *   ./gradlew run --args="--events 1000000 --journal build/run.journal"
  *   ./gradlew run --args="--events 1000000 --loss 0.0001"
+ *   ./gradlew run --args="--events 1000000 --mode pipeline"
  * </pre>
+ * Modes: {@code single} runs everything on the main thread; {@code pipeline} generates market
+ * events on one thread and runs the trading engine on another.
  * With {@code --journal} the run is recorded, written to a binary journal, read back and replayed,
  * and the replay's state checksum is compared with the live run.
  */
 public final class GridEdgeApp {
+
+    private static final int QUEUE_CAPACITY = 16_384;
 
     private GridEdgeApp() {
     }
@@ -45,10 +52,15 @@ public final class GridEdgeApp {
         double loss = Double.parseDouble(options.getString("loss", "0"));
 
         SimulationConfig config = SimulationConfig.defaults(seed, events).withBookType(bookType).withFeedLossRate(loss);
+        String mode = options.getString("mode", "single");
         String journal = options.getString("journal", null);
         EventRecorder recorder = journal == null ? null : new EventRecorder();
-        SimulationResult result = Simulation.run(config, recorder);
-        System.out.print(SimulationReport.format(config, result));
+        SimulationResult result = switch (mode) {
+            case "single" -> Simulation.run(config, recorder);
+            case "pipeline" -> PipelinedSimulation.run(config, new BlockingMessageQueue<>(QUEUE_CAPACITY));
+            default -> throw new IllegalArgumentException("unknown mode: " + mode);
+        };
+        System.out.print(SimulationReport.format(config, result, mode));
         if (recorder != null) {
             verifyReplay(config, result, recorder, Path.of(journal));
         }
