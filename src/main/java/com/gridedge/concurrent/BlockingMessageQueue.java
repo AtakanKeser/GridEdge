@@ -17,6 +17,16 @@ public final class BlockingMessageQueue<E> implements MessageQueue<E> {
     }
 
     @Override
+    public boolean offer(E message) {
+        return queue.offer(message);
+    }
+
+    @Override
+    public E poll() {
+        return queue.poll();
+    }
+
+    @Override
     public void put(E message) throws InterruptedException {
         queue.put(message);
     }
