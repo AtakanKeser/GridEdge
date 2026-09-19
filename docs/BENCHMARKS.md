@@ -142,3 +142,47 @@ Measured with JOL (`./gradlew footprint`), including the orders themselves:
 - The error bars of the matching benchmarks are wide. Part of it is the machine: macOS may move
   the benchmark thread between performance and efficiency cores, and a JMH fork allocating
   ~2 GB/s triggers frequent young-generation collections, which show up in the p99.9 tail.
+
+## 3. Thread hand-over: `ArrayBlockingQueue` vs SPSC ring buffer (step 26)
+
+One producer thread offers messages as fast as it can, one consumer thread polls them; both spin
+on a full/empty queue. 2 forks ([raw](results/03-queues-and-protocol.json)):
+
+| Queue | Messages per second | Allocation |
+|---|---:|---:|
+| `ArrayBlockingQueue` (lock + conditions) | 6.5 million | 8.4 B/message |
+| `SpscRingBuffer` (release/acquire counters, padded) | **18.9 million** | 0 B/message |
+
+The ring buffer is about **2.9× faster**: no lock is taken, each side writes only its own
+counter, and a thread reads the other side's counter only when its cached copy says the queue
+is full or empty.
+
+What that means for the whole simulation (1,000,000 market events, three fresh JVMs each, same
+checksum `b62a07237cb80329` in every run):
+
+| Mode | Elapsed (3 runs) |
+|---|---|
+| single thread | 0.91 s, 0.90 s, 0.90 s |
+| producer + engine thread, `ArrayBlockingQueue` | 1.00 s, 1.02 s, 1.02 s |
+| producer + engine thread, `SpscRingBuffer` | 0.99 s, 0.98 s, 0.98 s |
+
+The faster queue does help (the SPSC pipeline beats the blocking one), but a pipeline is not
+faster than a single thread here. Generating a market event costs a small fraction of processing
+it, so moving generation to its own thread saves little, while every event now crosses cores:
+it is created in one core's cache and read from another's, and the queue itself adds a hand-off.
+A pipeline pays off when the stages are balanced; the way to use more cores for this engine is
+to split the *processing* - see the partitioning section.
+
+## 4. Binary protocol (step 22)
+
+Encoding into and decoding from a reused buffer ([raw](results/03-queues-and-protocol.json)):
+
+| Operation | Heap buffer | Direct buffer | Allocation |
+|---|---:|---:|---:|
+| encode market data (40 bytes) | 3.96 ns | 3.81 ns | 0 B |
+| decode market data | 6.58 ns | 5.61 ns | 56 B (the event object) |
+| encode order entry (48 bytes) | 4.30 ns | - | 0 B |
+| read only the sequence number | 1.21 ns | - | 0 B |
+
+Fixed offsets make single-field access almost free: a gateway can check the sequence number of a
+message without decoding the rest of it.
