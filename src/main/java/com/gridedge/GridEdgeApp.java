@@ -1,8 +1,8 @@
 package com.gridedge;
 
 import com.gridedge.book.BookType;
-import com.gridedge.concurrent.BlockingMessageQueue;
 import com.gridedge.concurrent.PipelinedSimulation;
+import com.gridedge.concurrent.QueueType;
 import com.gridedge.engine.TradingEngine;
 import com.gridedge.replay.EventJournal;
 import com.gridedge.replay.EventRecorder;
@@ -27,10 +27,11 @@ import java.util.Locale;
  *   ./gradlew run --args="--events 1000000 --seed 42 --book price-ladder"
  *   ./gradlew run --args="--events 1000000 --journal build/run.journal"
  *   ./gradlew run --args="--events 1000000 --loss 0.0001"
- *   ./gradlew run --args="--events 1000000 --mode pipeline"
+ *   ./gradlew run --args="--events 1000000 --mode pipeline --queue spsc"
  * </pre>
  * Modes: {@code single} runs everything on the main thread; {@code pipeline} generates market
- * events on one thread and runs the trading engine on another.
+ * events on one thread and runs the trading engine on another, connected by a
+ * {@code blocking} (ArrayBlockingQueue) or {@code spsc} (lock-free ring buffer) queue.
  * With {@code --journal} the run is recorded, written to a binary journal, read back and replayed,
  * and the replay's state checksum is compared with the live run.
  */
@@ -53,14 +54,18 @@ public final class GridEdgeApp {
 
         SimulationConfig config = SimulationConfig.defaults(seed, events).withBookType(bookType).withFeedLossRate(loss);
         String mode = options.getString("mode", "single");
+        QueueType queueType = options.getString("queue", "spsc").equals("blocking")
+                ? QueueType.BLOCKING
+                : QueueType.SPSC_RING_BUFFER;
         String journal = options.getString("journal", null);
         EventRecorder recorder = journal == null ? null : new EventRecorder();
         SimulationResult result = switch (mode) {
             case "single" -> Simulation.run(config, recorder);
-            case "pipeline" -> PipelinedSimulation.run(config, new BlockingMessageQueue<>(QUEUE_CAPACITY));
+            case "pipeline" -> PipelinedSimulation.run(config, queueType.create(QUEUE_CAPACITY));
             default -> throw new IllegalArgumentException("unknown mode: " + mode);
         };
-        System.out.print(SimulationReport.format(config, result, mode));
+        String description = mode.equals("pipeline") ? "pipeline (" + queueType + ")" : mode;
+        System.out.print(SimulationReport.format(config, result, description));
         if (recorder != null) {
             verifyReplay(config, result, recorder, Path.of(journal));
         }

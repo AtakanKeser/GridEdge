@@ -26,6 +26,15 @@ class PipelinedSimulationTest {
     }
 
     @Test
+    void theLockFreeRingBufferGivesTheSameResultToo() {
+        SimulationConfig config = SimulationConfig.defaults(42, 50_000);
+
+        SimulationResult pipelined = PipelinedSimulation.run(config, new SpscRingBuffer<>(1_024));
+
+        assertEquals(Simulation.run(config).checksum(), pipelined.checksum());
+    }
+
+    @Test
     void aTinyQueueOnlySlowsThingsDown() {
         SimulationConfig config = SimulationConfig.defaults(7, 20_000).withFeedLossRate(0.001);
 
@@ -41,6 +50,16 @@ class PipelinedSimulationTest {
         MessageQueue<OrderRequest> poisoned = new MessageQueue<>() {
             private final BlockingMessageQueue<OrderRequest> delegate = new BlockingMessageQueue<>(4);
             private int taken;
+
+            @Override
+            public boolean offer(OrderRequest message) {
+                return delegate.offer(message);
+            }
+
+            @Override
+            public OrderRequest poll() {
+                return delegate.poll();
+            }
 
             @Override
             public void put(OrderRequest message) throws InterruptedException {
