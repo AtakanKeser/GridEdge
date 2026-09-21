@@ -186,3 +186,23 @@ Encoding into and decoding from a reused buffer ([raw](results/03-queues-and-pro
 
 Fixed offsets make single-field access almost free: a gateway can check the sequence number of a
 message without decoding the rest of it.
+
+## 5. Partitioning instruments over engine threads (step 27)
+
+Every instrument is owned by exactly one engine thread; a single producer thread generates the
+market events and routes them through one SPSC ring buffer per engine thread. All runs produce
+the same state checksum as the single-threaded run.
+
+5,000,000 market events on 16 instruments (one run each, fresh JVM):
+
+| Mode | Elapsed | Events per second | Speed-up |
+|---|---:|---:|---:|
+| single thread | 3.18 s | 1.57 million | 1.0× |
+| partitioned, 1 engine thread | 3.70 s | 1.35 million | 0.9× |
+| partitioned, 2 engine threads | 2.85 s | 1.75 million | 1.1× |
+| partitioned, 4 engine threads | 1.45 s | 3.44 million | 2.2× |
+| partitioned, 8 engine threads | 1.34 s | 3.74 million | 2.4× |
+
+With one engine thread the queue hand-off only adds cost. From four threads on the engines
+work in parallel and the run is more than twice as fast; beyond that the single producer thread,
+which generates and routes every event, becomes the limit.
