@@ -21,4 +21,12 @@ public record EngineStats(
         long riskRejects,
         long feedGaps,
         long recoveries) {
+
+    /** Adds up the counters of two engines, e.g. of engines that each own some instruments. */
+    public EngineStats plus(EngineStats other) {
+        return new EngineStats(marketEvents + other.marketEvents, requests + other.requests,
+                trades + other.trades, tradedVolume + other.tradedVolume,
+                strategyOrders + other.strategyOrders, riskRejects + other.riskRejects,
+                feedGaps + other.feedGaps, recoveries + other.recoveries);
+    }
 }

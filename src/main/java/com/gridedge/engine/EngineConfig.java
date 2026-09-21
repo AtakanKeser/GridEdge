@@ -45,6 +45,11 @@ public record EngineConfig(
         }
     }
 
+    /** The same settings for a subset of the instruments, e.g. for one partition. */
+    public EngineConfig withInstruments(List<Instrument> subset) {
+        return new EngineConfig(subset, bookFactory, riskLimits, strategyConfig, feedFilter, snapshotDelay);
+    }
+
     /** Engine with a perfect market-data feed. */
     public EngineConfig(List<Instrument> instruments, Supplier<OrderBook> bookFactory, RiskLimits riskLimits,
                         StrategyConfig strategyConfig) {
