@@ -49,18 +49,24 @@ public final class StateChecksum {
         StateChecksum checksum = new StateChecksum();
         List<Instrument> byId = instruments.stream().sorted(Comparator.comparingInt(Instrument::id)).toList();
         for (Instrument instrument : byId) {
-            int id = instrument.id();
-            checksum.add(id);
-            BookView book = books.apply(id);
-            for (Side side : Side.values()) {
-                for (Order order : book.orders(side)) {
-                    checksum.add(order.orderId()).add(side.ordinal()).add(order.priceTicks())
-                            .add(order.remainingQuantity());
-                }
-            }
-            checksum.add(trades.tradeCount(id)).add(trades.checksum(id));
-            checksum.add(positions.position(id)).add(positions.realizedPnl(id));
+            checksum.addInstrument(instrument.id(), books.apply(instrument.id()), trades, positions);
         }
         return checksum.value();
+    }
+
+    /**
+     * Mixes in the state of one instrument. Engines that each own some of the instruments can build
+     * the same checksum as a single engine by adding their instruments in id order.
+     */
+    public StateChecksum addInstrument(int instrumentId, BookView book, TradeLog trades, PositionTracker positions) {
+        add(instrumentId);
+        for (Side side : Side.values()) {
+            for (Order order : book.orders(side)) {
+                add(order.orderId()).add(side.ordinal()).add(order.priceTicks()).add(order.remainingQuantity());
+            }
+        }
+        add(trades.tradeCount(instrumentId)).add(trades.checksum(instrumentId));
+        add(positions.position(instrumentId)).add(positions.realizedPnl(instrumentId));
+        return this;
     }
 }
