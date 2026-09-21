@@ -38,14 +38,19 @@ public final class Simulation {
 
     /** Collects the final state of an engine. */
     public static SimulationResult resultOf(TradingEngine engine, long elapsedNanos) {
-        PositionTracker positions = engine.positions();
         List<InstrumentResult> instruments = new ArrayList<>();
         for (Instrument instrument : engine.instruments()) {
-            int id = instrument.id();
-            BookView book = engine.exchangeBook(id);
-            instruments.add(new InstrumentResult(id, instrument.symbol(), positions.position(id),
-                    positions.realizedPnl(id), book.bestBid(), book.bestAsk(), book.orderCount()));
+            instruments.add(instrumentResult(engine, instrument));
         }
         return new SimulationResult(engine.stats(), instruments, engine.checksum(), elapsedNanos);
+    }
+
+    /** Final state of one instrument owned by {@code engine}. */
+    public static InstrumentResult instrumentResult(TradingEngine engine, Instrument instrument) {
+        int id = instrument.id();
+        PositionTracker positions = engine.positions();
+        BookView book = engine.exchangeBook(id);
+        return new InstrumentResult(id, instrument.symbol(), positions.position(id), positions.realizedPnl(id),
+                book.bestBid(), book.bestAsk(), book.orderCount());
     }
 }
