@@ -1,6 +1,7 @@
 package com.gridedge;
 
 import com.gridedge.book.BookType;
+import com.gridedge.concurrent.PartitionedSimulation;
 import com.gridedge.concurrent.PipelinedSimulation;
 import com.gridedge.concurrent.QueueType;
 import com.gridedge.engine.TradingEngine;
@@ -28,10 +29,12 @@ import java.util.Locale;
  *   ./gradlew run --args="--events 1000000 --journal build/run.journal"
  *   ./gradlew run --args="--events 1000000 --loss 0.0001"
  *   ./gradlew run --args="--events 1000000 --mode pipeline --queue spsc"
+ *   ./gradlew run --args="--events 1000000 --mode partitioned --threads 4"
  * </pre>
  * Modes: {@code single} runs everything on the main thread; {@code pipeline} generates market
  * events on one thread and runs the trading engine on another, connected by a
- * {@code blocking} (ArrayBlockingQueue) or {@code spsc} (lock-free ring buffer) queue.
+ * {@code blocking} (ArrayBlockingQueue) or {@code spsc} (lock-free ring buffer) queue;
+ * {@code partitioned} spreads the instruments over {@code --threads} engine threads.
  * With {@code --journal} the run is recorded, written to a binary journal, read back and replayed,
  * and the replay's state checksum is compared with the live run.
  */
@@ -54,6 +57,7 @@ public final class GridEdgeApp {
 
         SimulationConfig config = SimulationConfig.defaults(seed, events).withBookType(bookType).withFeedLossRate(loss);
         String mode = options.getString("mode", "single");
+        int threads = (int) options.getLong("threads", 4);
         QueueType queueType = options.getString("queue", "spsc").equals("blocking")
                 ? QueueType.BLOCKING
                 : QueueType.SPSC_RING_BUFFER;
@@ -62,9 +66,14 @@ public final class GridEdgeApp {
         SimulationResult result = switch (mode) {
             case "single" -> Simulation.run(config, recorder);
             case "pipeline" -> PipelinedSimulation.run(config, queueType.create(QUEUE_CAPACITY));
+            case "partitioned" -> PartitionedSimulation.run(config, threads, queueType);
             default -> throw new IllegalArgumentException("unknown mode: " + mode);
         };
-        String description = mode.equals("pipeline") ? "pipeline (" + queueType + ")" : mode;
+        String description = switch (mode) {
+            case "pipeline" -> "pipeline (" + queueType + ")";
+            case "partitioned" -> "partitioned (" + threads + " engine threads, " + queueType + ")";
+            default -> mode;
+        };
         System.out.print(SimulationReport.format(config, result, description));
         if (recorder != null) {
             verifyReplay(config, result, recorder, Path.of(journal));
