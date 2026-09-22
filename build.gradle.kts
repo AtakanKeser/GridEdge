@@ -65,3 +65,16 @@ tasks.register<JavaExec>("footprint") {
     mainClass = "com.gridedge.benchmark.BookFootprint"
     jvmArgs("-Djdk.attach.allowAttachSelf=true", "-XX:+EnableDynamicAgentLoading")
 }
+
+tasks.register<JavaExec>("profile") {
+    description = "Runs a simulation with Java Flight Recorder into build/gridedge.jfr (see docs/PROFILING.md)."
+    group = "application"
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass = "com.gridedge.GridEdgeApp"
+    val recording = layout.buildDirectory.file("gridedge.jfr").get().asFile
+    // config/gridedge.jfc = the JDK "profile" settings with 1 ms CPU sampling and every lock wait recorded.
+    val settings = layout.projectDirectory.file("config/gridedge.jfc").asFile
+    jvmArgs("-XX:StartFlightRecording=filename=$recording,settings=$settings,dumponexit=true")
+    // ./gradlew profile -PprofileArgs="--events 5000000 --mode partitioned --threads 4"
+    args = (providers.gradleProperty("profileArgs").orNull ?: "--events 5000000").split(" ")
+}
