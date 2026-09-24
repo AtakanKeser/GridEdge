@@ -86,6 +86,13 @@ public final class TreeMapOrderBook implements OrderBook {
     }
 
     @Override
+    public long nextPrice(Side side, long priceTicks) {
+        // Bids are sorted high to low, so the "higher" key in map order is the next lower price.
+        Long next = levelsOf(side).higherKey(priceTicks);
+        return next == null ? Prices.NO_PRICE : next;
+    }
+
+    @Override
     public long quantityAt(Side side, long priceTicks) {
         PriceLevel level = levelsOf(side).get(priceTicks);
         return level == null ? 0 : level.totalQuantity();

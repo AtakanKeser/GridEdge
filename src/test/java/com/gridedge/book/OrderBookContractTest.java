@@ -107,6 +107,22 @@ abstract class OrderBookContractTest {
     }
 
     @Test
+    void nextPriceWalksTheLevelsFromBestToWorst() {
+        book.add(buy(1, 4_990, 1));
+        book.add(buy(2, 4_950, 1));
+        book.add(buy(3, -100, 1));
+        book.add(sell(4, 5_000, 1));
+        book.add(sell(5, 5_020, 1));
+
+        assertEquals(4_950, book.nextPrice(Side.BUY, 4_990));
+        assertEquals(-100, book.nextPrice(Side.BUY, 4_950));
+        assertEquals(Prices.NO_PRICE, book.nextPrice(Side.BUY, -100));
+        assertEquals(5_020, book.nextPrice(Side.SELL, 5_000));
+        assertEquals(Prices.NO_PRICE, book.nextPrice(Side.SELL, 5_020));
+        assertEquals(4_950, book.nextPrice(Side.BUY, 4_980)); // works from a price without a level too
+    }
+
+    @Test
     void ordersAreListedInPriceTimePriority() {
         book.add(buy(1, 4_980, 1));
         book.add(buy(2, 4_990, 1));

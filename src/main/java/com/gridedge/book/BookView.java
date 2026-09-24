@@ -32,6 +32,13 @@ public interface BookView {
         return bestPrice(Side.SELL);
     }
 
+    /**
+     * The next price with resting orders behind {@code priceTicks} on a side - lower for bids,
+     * higher for asks - or {@link Prices#NO_PRICE} if there is none. With {@link #bestPrice} it
+     * walks the price levels one by one without allocating anything.
+     */
+    long nextPrice(Side side, long priceTicks);
+
     /** Total remaining quantity resting at a price on a side, 0 if there is none. */
     long quantityAt(Side side, long priceTicks);
 

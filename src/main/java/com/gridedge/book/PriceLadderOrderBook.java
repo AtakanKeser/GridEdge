@@ -117,6 +117,20 @@ public final class PriceLadderOrderBook implements OrderBook {
         return best == NONE ? Prices.NO_PRICE : minPriceTicks + best;
     }
 
+    /** Scans the slots behind {@code priceTicks}; up to the end of the ladder if no level is there. */
+    @Override
+    public long nextPrice(Side side, long priceTicks) {
+        PriceLevel[] ladder = ladderOf(side);
+        int step = side == Side.BUY ? -1 : 1;
+        for (long slot = priceTicks - minPriceTicks + step; slot >= 0 && slot < ladder.length; slot += step) {
+            PriceLevel level = ladder[(int) slot];
+            if (level != null && !level.isEmpty()) {
+                return level.priceTicks();
+            }
+        }
+        return Prices.NO_PRICE;
+    }
+
     @Override
     public long quantityAt(Side side, long priceTicks) {
         long slot = priceTicks - minPriceTicks;
