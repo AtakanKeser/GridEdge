@@ -214,14 +214,10 @@ public final class SimulatedExchange {
     }
 
     private void reject(OrderRequest request, Side side, long priceTicks, RejectReason reason) {
-        send(ExecutionReport.reject(request.traderId(), request.clientOrderId(), request.instrumentId(),
-                side, priceTicks, reason));
-    }
-
-    private void send(ExecutionReport report) {
-        ExecutionListener listener = sessions.get(report.traderId());
-        if (listener != null) {
-            listener.onExecutionReport(report);
+        ExecutionListener owner = sessions.get(request.traderId());
+        if (owner != null) {
+            owner.onExecutionReport(ExecutionReport.reject(request.traderId(), request.clientOrderId(),
+                    request.instrumentId(), side, priceTicks, reason));
         }
     }
 
@@ -233,7 +229,9 @@ public final class SimulatedExchange {
 
     /**
      * Everything the exchange keeps for one instrument. It receives the engine callbacks, sends the
-     * private execution reports first and then publishes the public market data.
+     * private execution reports first and then publishes the public market data. Reports are only
+     * built for traders with a session: most simulated participants have none, and building a
+     * report nobody reads was measured to be a large share of all allocation.
      */
     private final class InstrumentState implements MatchListener {
 
@@ -256,13 +254,16 @@ public final class SimulatedExchange {
         @Override
         public void onOrderAccepted(Order order) {
             liveOrders.put(ClientOrderKey.of(order), order);
-            send(ExecutionReport.ack(order));
+            ExecutionListener owner = sessions.get(order.traderId());
+            if (owner != null) {
+                owner.onExecutionReport(ExecutionReport.ack(order));
+            }
         }
 
         @Override
         public void onTrade(Trade trade, Order aggressor, Order resting) {
-            send(ExecutionReport.fill(aggressor, trade));
-            send(ExecutionReport.fill(resting, trade));
+            reportFill(aggressor, trade);
+            reportFill(resting, trade);
             if (aggressor.isFilled()) {
                 liveOrders.remove(ClientOrderKey.of(aggressor));
             }
@@ -283,8 +284,18 @@ public final class SimulatedExchange {
         @Override
         public void onOrderCanceled(Order order) {
             liveOrders.remove(ClientOrderKey.of(order));
-            send(ExecutionReport.canceled(order));
+            ExecutionListener owner = sessions.get(order.traderId());
+            if (owner != null) {
+                owner.onExecutionReport(ExecutionReport.canceled(order));
+            }
             marketData.onOrderCanceled(order);
+        }
+
+        private void reportFill(Order order, Trade trade) {
+            ExecutionListener owner = sessions.get(order.traderId());
+            if (owner != null) {
+                owner.onExecutionReport(ExecutionReport.fill(order, trade));
+            }
         }
     }
 
