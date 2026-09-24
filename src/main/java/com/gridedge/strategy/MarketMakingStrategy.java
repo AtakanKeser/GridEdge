@@ -1,6 +1,5 @@
 package com.gridedge.strategy;
 
-import com.gridedge.book.BookLevel;
 import com.gridedge.book.BookView;
 import com.gridedge.domain.ExecutionReport;
 import com.gridedge.domain.Order;
@@ -129,18 +128,17 @@ public final class MarketMakingStrategy implements BookUpdateListener, Execution
     /**
      * Best price of a side that belongs to someone else: the first level with more quantity than
      * our own orders at that price. Our orders are found in the book by their exchange order id.
+     * The levels are walked with bestPrice/nextPrice, which allocates nothing.
      */
     private long externalBestPrice(BookView book, Side side) {
-        int ownOnSide = 0;
-        for (Quote quote : ownOrders) {
-            if (quote.side() == side) {
-                ownOnSide++;
+        int levels = book.levelCount(side);
+        long price = book.bestPrice(side);
+        for (int level = 0; level < levels; level++) {
+            if (book.quantityAt(side, price) > ownQuantityAt(book, side, price)) {
+                return price;
             }
-        }
-        // Our orders fill at most one level each, so one more level is always enough.
-        for (BookLevel level : book.levels(side, ownOnSide + 1)) {
-            if (level.quantity() > ownQuantityAt(book, side, level.priceTicks())) {
-                return level.priceTicks();
+            if (level + 1 < levels) {
+                price = book.nextPrice(side, price);
             }
         }
         return Prices.NO_PRICE;
