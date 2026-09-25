@@ -21,12 +21,16 @@ import java.util.TreeMap;
  *       and fills cheap: the node is unlinked from its level directly.</li>
  * </ul>
  * Finding or creating a level costs O(log L) where L is the number of price levels on that side.
+ * The best level of each side is also kept in a field, so reading the best price or the next
+ * order to match is O(1) and does not allocate a map entry.
  */
 public final class TreeMapOrderBook implements OrderBook {
 
     private final NavigableMap<Long, PriceLevel> bids = new TreeMap<>(Comparator.reverseOrder());
     private final NavigableMap<Long, PriceLevel> asks = new TreeMap<>();
     private final Map<Long, OrderNode> ordersById = new HashMap<>();
+    private PriceLevel bestBidLevel; // first entry of bids, null when there are no bids
+    private PriceLevel bestAskLevel; // first entry of asks, null when there are no asks
 
     @Override
     public void add(Order order) {
@@ -38,6 +42,10 @@ public final class TreeMapOrderBook implements OrderBook {
         }
         PriceLevel level = levelsOf(order.side()).computeIfAbsent(order.priceTicks(), PriceLevel::new);
         ordersById.put(order.orderId(), level.append(order));
+        PriceLevel best = bestLevel(order.side());
+        if (best == null || order.side().isBetter(order.priceTicks(), best.priceTicks())) {
+            setBestLevel(order.side(), level);
+        }
     }
 
     @Override
@@ -47,10 +55,16 @@ public final class TreeMapOrderBook implements OrderBook {
             return null;
         }
         PriceLevel level = node.level;
+        Side side = node.order.side();
         level.remove(node);
         if (level.isEmpty()) {
-            // Empty levels are dropped so that firstEntry() always returns a real price.
-            levelsOf(node.order.side()).remove(level.priceTicks());
+            // Empty levels are dropped so that the first entry of a side is always a real price.
+            NavigableMap<Long, PriceLevel> levels = levelsOf(side);
+            levels.remove(level.priceTicks());
+            if (level == bestLevel(side)) {
+                Map.Entry<Long, PriceLevel> next = levels.firstEntry();
+                setBestLevel(side, next == null ? null : next.getValue());
+            }
         }
         return node.order;
     }
@@ -75,14 +89,14 @@ public final class TreeMapOrderBook implements OrderBook {
 
     @Override
     public Order bestOrder(Side side) {
-        Map.Entry<Long, PriceLevel> best = levelsOf(side).firstEntry();
-        return best == null ? null : best.getValue().head().order;
+        PriceLevel best = bestLevel(side);
+        return best == null ? null : best.head().order;
     }
 
     @Override
     public long bestPrice(Side side) {
-        NavigableMap<Long, PriceLevel> levels = levelsOf(side);
-        return levels.isEmpty() ? Prices.NO_PRICE : levels.firstKey();
+        PriceLevel best = bestLevel(side);
+        return best == null ? Prices.NO_PRICE : best.priceTicks();
     }
 
     @Override
@@ -131,5 +145,17 @@ public final class TreeMapOrderBook implements OrderBook {
 
     private NavigableMap<Long, PriceLevel> levelsOf(Side side) {
         return side == Side.BUY ? bids : asks;
+    }
+
+    private PriceLevel bestLevel(Side side) {
+        return side == Side.BUY ? bestBidLevel : bestAskLevel;
+    }
+
+    private void setBestLevel(Side side, PriceLevel level) {
+        if (side == Side.BUY) {
+            bestBidLevel = level;
+        } else {
+            bestAskLevel = level;
+        }
     }
 }
