@@ -3,9 +3,9 @@ package com.gridedge.book;
 import com.gridedge.domain.Order;
 import com.gridedge.domain.Prices;
 import com.gridedge.domain.Side;
+import com.gridedge.util.LongHashMap;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
@@ -28,7 +28,7 @@ public final class TreeMapOrderBook implements OrderBook {
 
     private final NavigableMap<Long, PriceLevel> bids = new TreeMap<>(Comparator.reverseOrder());
     private final NavigableMap<Long, PriceLevel> asks = new TreeMap<>();
-    private final Map<Long, OrderNode> ordersById = new HashMap<>();
+    private final LongHashMap<OrderNode> ordersById = new LongHashMap<>(); // no boxing of order ids
     private PriceLevel bestBidLevel; // first entry of bids, null when there are no bids
     private PriceLevel bestAskLevel; // first entry of asks, null when there are no asks
 

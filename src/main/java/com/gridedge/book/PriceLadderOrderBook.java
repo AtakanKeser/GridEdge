@@ -3,10 +3,9 @@ package com.gridedge.book;
 import com.gridedge.domain.Order;
 import com.gridedge.domain.Prices;
 import com.gridedge.domain.Side;
+import com.gridedge.util.LongHashMap;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * Order book backed by two arrays with one slot per possible price: a "price ladder".
@@ -31,7 +30,7 @@ public final class PriceLadderOrderBook implements OrderBook {
     private final long minPriceTicks;
     private final PriceLevel[] bids; // slot = price - minPriceTicks
     private final PriceLevel[] asks;
-    private final Map<Long, OrderNode> ordersById = new HashMap<>();
+    private final LongHashMap<OrderNode> ordersById = new LongHashMap<>(); // no boxing of order ids
     private int bestBid = NONE;     // slot of the highest non-empty bid level
     private int bestAsk = NONE;     // slot of the lowest non-empty ask level
     private int bidLevels;          // number of non-empty bid levels
