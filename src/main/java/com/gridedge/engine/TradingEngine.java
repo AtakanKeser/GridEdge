@@ -148,7 +148,9 @@ public final class TradingEngine {
 
     /** Takes the snapshots the gateway asked for, now that the book matches the published feed. */
     private void takeRequestedSnapshots() {
-        for (int instrumentId : snapshotRequests) {
+        // Runs after every request and is almost always empty: an index loop allocates nothing.
+        for (int i = 0; i < snapshotRequests.size(); i++) {
+            int instrumentId = snapshotRequests.get(i);
             scheduledSnapshots.put(instrumentId, new ScheduledSnapshot(exchange.snapshot(instrumentId), snapshotDelay));
         }
         snapshotRequests.clear();

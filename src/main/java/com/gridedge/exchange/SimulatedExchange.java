@@ -223,8 +223,9 @@ public final class SimulatedExchange {
     }
 
     private void publish(MarketDataEvent event) {
-        for (MarketDataListener listener : marketDataListeners) {
-            listener.onMarketData(event);
+        // Index loop: this runs for every market-data event, so no Iterator object per call.
+        for (int i = 0; i < marketDataListeners.size(); i++) {
+            marketDataListeners.get(i).onMarketData(event);
         }
     }
 
@@ -289,8 +290,8 @@ public final class SimulatedExchange {
             if (resting.isFilled()) {
                 removeLiveOrder(resting);
             }
-            for (TradeListener listener : tradeListeners) {
-                listener.onTrade(trade);
+            for (int i = 0; i < tradeListeners.size(); i++) {
+                tradeListeners.get(i).onTrade(trade);
             }
             marketData.onTrade(trade, aggressor, resting);
         }

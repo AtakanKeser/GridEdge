@@ -146,7 +146,9 @@ public final class MarketMakingStrategy implements BookUpdateListener, Execution
 
     private long ownQuantityAt(BookView book, Side side, long priceTicks) {
         long quantity = 0;
-        for (Quote quote : ownOrders) {
+        // Index loops over ownOrders: called several times per book update, so no Iterator objects.
+        for (int i = 0; i < ownOrders.size(); i++) {
+            Quote quote = ownOrders.get(i);
             Order order = quote.side() == side ? book.find(quote.orderId()) : null; // null until acknowledged
             if (order != null && order.priceTicks() == priceTicks) {
                 quantity += order.remainingQuantity();
@@ -187,9 +189,9 @@ public final class MarketMakingStrategy implements BookUpdateListener, Execution
     }
 
     private Quote ownOrder(long clientOrderId) {
-        for (Quote quote : ownOrders) {
-            if (quote.clientOrderId() == clientOrderId) {
-                return quote;
+        for (int i = 0; i < ownOrders.size(); i++) {
+            if (ownOrders.get(i).clientOrderId() == clientOrderId) {
+                return ownOrders.get(i);
             }
         }
         return null;
