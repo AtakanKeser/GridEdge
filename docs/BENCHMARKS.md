@@ -206,3 +206,48 @@ the same state checksum as the single-threaded run.
 With one engine thread the queue hand-off only adds cost. From four threads on the engines
 work in parallel and the run is more than twice as fast; beyond that the single producer thread,
 which generates and routes every event, becomes the limit.
+
+## 6. Hot-path optimisations (step 29)
+
+The JFR profile ([PROFILING.md](PROFILING.md)) pointed at boxing, map lookups and per-update
+allocations. Each change below was measured with `TradingEngineBenchmark` - one market event
+through the complete engine (exchange, matching, market data, local books, strategy, risk, order
+gateway), 3 forks × 5 iterations - before the next one was made. Every step keeps the simulation
+checksums unchanged (`b62a07237cb80329` for 1 M events, `f1b17434e5602ee7` for 10 M events).
+
+| # | Change | TreeMap book | alloc | Price ladder | alloc |
+|---|---|---:|---:|---:|---:|
+| 0 | before step 29 | 1.597 ± 0.113 | 961 B | 2.122 ± 0.162 | 1,036 B |
+| 1 | execution reports only for connected traders | 1.641 ± 0.044 | 930 B | 2.156 ± 0.125 | 981 B |
+| 2 | strategy walks price levels with `nextPrice` instead of building `BookLevel` lists | **1.974 ± 0.115** | **669 B** | **2.729 ± 0.149** | **616 B** |
+| 3 | best level of each `TreeMap` side kept in a field | 1.986 ± 0.152 | 661 B | 2.677 ± 0.227 | 618 B |
+| 4 | order-id index in a `LongHashMap` (no `Long` boxing, no map nodes) | 2.064 ± 0.239 | **399 B** | 2.827 ± 0.251 | **442 B** |
+| 5 | primitive-keyed session and live-order maps in the exchange | 2.103 ± 0.120 | 397 B | 2.928 ± 0.219 | 345 B |
+| 6 | index loops instead of iterators on the per-event path | 2.045 ± 0.123 | 357 B | **3.092 ± 0.236** | 331 B |
+
+Throughput in million market events per second (events/µs), allocation per market event
+([raw results](results/engine)).
+
+Overall: **+28 % throughput and -63 % allocation with the TreeMap book, +46 % and -68 % with the
+price ladder**. In a 10 M event run the number of young-generation collections fell from 55 to 28
+and the total GC pause from 51.7 ms to 29.6 ms.
+
+What did not work, or needed a second attempt:
+
+- **The first `LongHashMap` hashed keys as `key mod capacity`.** Because order ids are
+  sequential, they piled up into long runs of occupied slots; every miss and every removal walked
+  through them. `OrderBookBenchmark.add` went from 29 ns to 81 ± 85 ns, and the profile showed the
+  map's `get` and `closeHole` at 18 % of the CPU. Fibonacci hashing (multiply by 2^64/φ and keep
+  the top bits) spreads sequential ids evenly and fixed it.
+- **Measuring with whole simulation runs was too coarse.** Five alternating baseline/candidate
+  runs of 10 M events could not separate differences below ~3 %: an A/A test (the same build
+  against itself) already varied by ±2.5 %. That first comparison even suggested `LongHashMap` was
+  3 % slower. The JMH end-to-end benchmark with three forks, whose error bars say how far a number
+  can be trusted, showed it was not - and that it removed 40 % of the allocation.
+- **Micro-benchmarks can disagree with the whole system.** The best-level cache makes
+  `bestBidAndAsk` on the TreeMap book 8× faster (7.74 → 0.95 ns) but is within the noise end to
+  end: reading the best level was not the bottleneck any more.
+
+What is left is mostly inherent to the design: every market-data event, order, trade and
+execution report is a real object, and the TreeMap book boxes its `Long` price keys - the price
+ladder, which indexes an array by price, does not.

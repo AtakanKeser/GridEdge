@@ -105,3 +105,18 @@ pauses are what shows up as the p99.9 tail of the matching benchmark.
 
 Each change is measured with the benchmarks before the next one (see
 [BENCHMARKS.md](BENCHMARKS.md), section 6).
+
+## After the optimisations
+
+Same run (10,000,000 events, TreeMap book) after step 29:
+
+| | Before | After |
+|---|---:|---:|
+| young-generation collections | 55 | 28 |
+| total GC pause | 51.7 ms | 29.6 ms |
+| allocation per market event (JMH, end to end) | 961 B | 357 B |
+
+The biggest allocation sites now are the messages themselves (`MarketDataEvent`, `Order`,
+`OrderNode`, `Trade`, `ExecutionReport` for our own trader) and the boxed `Long` price keys of the
+TreeMap book; the order-id index, the strategy's depth queries, unread execution reports and
+iterator objects no longer allocate.
