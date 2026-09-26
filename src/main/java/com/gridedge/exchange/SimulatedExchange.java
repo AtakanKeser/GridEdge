@@ -18,6 +18,7 @@ import com.gridedge.marketdata.MarketDataEvent;
 import com.gridedge.marketdata.MarketDataListener;
 import com.gridedge.marketdata.MarketDataPublisher;
 import com.gridedge.marketdata.SnapshotOrder;
+import com.gridedge.util.LongHashMap;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -46,7 +47,7 @@ public final class SimulatedExchange {
 
     private final Supplier<OrderBook> bookFactory;
     private final Map<Integer, InstrumentState> instruments = new HashMap<>();
-    private final Map<Integer, ExecutionListener> sessions = new HashMap<>();
+    private final LongHashMap<ExecutionListener> sessions = new LongHashMap<>(); // by trader id, no boxing
     private final List<MarketDataListener> marketDataListeners = new ArrayList<>();
     private final List<TradeListener> tradeListeners = new ArrayList<>();
     private boolean processing; // true while a request is being handled
@@ -239,7 +240,8 @@ public final class SimulatedExchange {
         final IdGenerator orderIds;
         final MarketDataPublisher marketData;
         /** Live orders by (trader, client order id), so traders can cancel with their own ids. */
-        final Map<ClientOrderKey, Order> liveOrders = new HashMap<>();
+        /** Live orders per trader, by client order id: two primitive lookups, no key objects. */
+        final LongHashMap<LongHashMap<Order>> liveOrders = new LongHashMap<>();
 
         InstrumentState(Instrument instrument, OrderBook book) {
             this.orderIds = IdGenerator.forInstrument(instrument.id());
@@ -248,12 +250,29 @@ public final class SimulatedExchange {
         }
 
         Order liveOrder(int traderId, long clientOrderId) {
-            return liveOrders.get(new ClientOrderKey(traderId, clientOrderId));
+            LongHashMap<Order> ofTrader = liveOrders.get(traderId);
+            return ofTrader == null ? null : ofTrader.get(clientOrderId);
+        }
+
+        private void addLiveOrder(Order order) {
+            LongHashMap<Order> ofTrader = liveOrders.get(order.traderId());
+            if (ofTrader == null) {
+                ofTrader = new LongHashMap<>();
+                liveOrders.put(order.traderId(), ofTrader);
+            }
+            ofTrader.put(order.clientOrderId(), order);
+        }
+
+        private void removeLiveOrder(Order order) {
+            LongHashMap<Order> ofTrader = liveOrders.get(order.traderId());
+            if (ofTrader != null) {
+                ofTrader.remove(order.clientOrderId());
+            }
         }
 
         @Override
         public void onOrderAccepted(Order order) {
-            liveOrders.put(ClientOrderKey.of(order), order);
+            addLiveOrder(order);
             ExecutionListener owner = sessions.get(order.traderId());
             if (owner != null) {
                 owner.onExecutionReport(ExecutionReport.ack(order));
@@ -265,10 +284,10 @@ public final class SimulatedExchange {
             reportFill(aggressor, trade);
             reportFill(resting, trade);
             if (aggressor.isFilled()) {
-                liveOrders.remove(ClientOrderKey.of(aggressor));
+                removeLiveOrder(aggressor);
             }
             if (resting.isFilled()) {
-                liveOrders.remove(ClientOrderKey.of(resting));
+                removeLiveOrder(resting);
             }
             for (TradeListener listener : tradeListeners) {
                 listener.onTrade(trade);
@@ -283,7 +302,7 @@ public final class SimulatedExchange {
 
         @Override
         public void onOrderCanceled(Order order) {
-            liveOrders.remove(ClientOrderKey.of(order));
+            removeLiveOrder(order);
             ExecutionListener owner = sessions.get(order.traderId());
             if (owner != null) {
                 owner.onExecutionReport(ExecutionReport.canceled(order));
@@ -296,13 +315,6 @@ public final class SimulatedExchange {
             if (owner != null) {
                 owner.onExecutionReport(ExecutionReport.fill(order, trade));
             }
-        }
-    }
-
-    private record ClientOrderKey(int traderId, long clientOrderId) {
-
-        static ClientOrderKey of(Order order) {
-            return new ClientOrderKey(order.traderId(), order.clientOrderId());
         }
     }
 }
