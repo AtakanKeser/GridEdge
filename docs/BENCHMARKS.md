@@ -251,3 +251,79 @@ What did not work, or needed a second attempt:
 What is left is mostly inherent to the design: every market-data event, order, trade and
 execution report is a real object, and the TreeMap book boxes its `Long` price keys - the price
 ladder, which indexes an array by price, does not.
+
+## 7. Final results (after step 29)
+
+Every benchmark once more on the optimised code, 2 forks, with the GC profiler
+([raw](results/04-final.json)):
+
+| Benchmark | Params | Mode | Score | Error | Unit | Alloc (B/op) |
+|---|---|---|---:|---:|---|---:|
+| MatchingEngineBenchmark.processOrder | bookType=TREE_MAP, liquidity=DENSE | thrpt | 14.7 | ±4.82 | ops/us | 57.1 |
+| MatchingEngineBenchmark.processOrder | bookType=TREE_MAP, liquidity=SPARSE | thrpt | 11.5 | ±1.87 | ops/us | 97.2 |
+| MatchingEngineBenchmark.processOrder | bookType=PRICE_LADDER, liquidity=DENSE | thrpt | 23.9 | ±3.32 | ops/us | 42.9 |
+| MatchingEngineBenchmark.processOrder | bookType=PRICE_LADDER, liquidity=SPARSE | thrpt | 12.2 | ±1.87 | ops/us | 44.9 |
+| QueueBenchmark.transfer | queueType=BLOCKING | thrpt | 12.7 | ±1.19 | ops/us | 8.02 |
+| QueueBenchmark.transfer | queueType=SPSC_RING_BUFFER | thrpt | 37.4 | ±3.79 | ops/us | 0.00 |
+| TradingEngineBenchmark.processMarketEvent | bookType=TREE_MAP | thrpt | 2.12 | ±0.05 | ops/us | 387 |
+| TradingEngineBenchmark.processMarketEvent | bookType=PRICE_LADDER | thrpt | 3.09 | ±0.24 | ops/us | 331 |
+| MultiLevelMatchingBenchmark.sweep | bookType=TREE_MAP, levels=1, liquidity=DENSE | avgt | 59.3 | ±2.68 | ns/op | 648 |
+| MultiLevelMatchingBenchmark.sweep | bookType=TREE_MAP, levels=1, liquidity=SPARSE | avgt | 57.8 | ±0.54 | ns/op | 648 |
+| MultiLevelMatchingBenchmark.sweep | bookType=TREE_MAP, levels=5, liquidity=DENSE | avgt | 334 | ±3.70 | ns/op | 3,080 |
+| MultiLevelMatchingBenchmark.sweep | bookType=TREE_MAP, levels=5, liquidity=SPARSE | avgt | 336 | ±5.99 | ns/op | 3,080 |
+| MultiLevelMatchingBenchmark.sweep | bookType=TREE_MAP, levels=20, liquidity=DENSE | avgt | 1,301 | ±168 | ns/op | 12,200 |
+| MultiLevelMatchingBenchmark.sweep | bookType=TREE_MAP, levels=20, liquidity=SPARSE | avgt | 1,212 | ±29.5 | ns/op | 12,200 |
+| MultiLevelMatchingBenchmark.sweep | bookType=PRICE_LADDER, levels=1, liquidity=DENSE | avgt | 55.4 | ±0.97 | ns/op | 448 |
+| MultiLevelMatchingBenchmark.sweep | bookType=PRICE_LADDER, levels=1, liquidity=SPARSE | avgt | 55.5 | ±0.39 | ns/op | 448 |
+| MultiLevelMatchingBenchmark.sweep | bookType=PRICE_LADDER, levels=5, liquidity=DENSE | avgt | 262 | ±2.56 | ns/op | 1,984 |
+| MultiLevelMatchingBenchmark.sweep | bookType=PRICE_LADDER, levels=5, liquidity=SPARSE | avgt | 429 | ±4.55 | ns/op | 1,984 |
+| MultiLevelMatchingBenchmark.sweep | bookType=PRICE_LADDER, levels=20, liquidity=DENSE | avgt | 1,055 | ±10.7 | ns/op | 7,744 |
+| MultiLevelMatchingBenchmark.sweep | bookType=PRICE_LADDER, levels=20, liquidity=SPARSE | avgt | 1,798 | ±25.7 | ns/op | 7,744 |
+| OrderBookBenchmark.add | bookType=TREE_MAP, liquidity=DENSE | avgt | 26.4 | ±1.17 | ns/op | 56.0 |
+| OrderBookBenchmark.add | bookType=TREE_MAP, liquidity=SPARSE | avgt | 25.7 | ±0.74 | ns/op | 55.8 |
+| OrderBookBenchmark.add | bookType=PRICE_LADDER, liquidity=DENSE | avgt | 23.3 | ±2.32 | ns/op | 32.0 |
+| OrderBookBenchmark.add | bookType=PRICE_LADDER, liquidity=SPARSE | avgt | 22.6 | ±1.59 | ns/op | 32.0 |
+| OrderBookBenchmark.bestBidAndAsk | bookType=TREE_MAP, liquidity=DENSE | avgt | 0.95 | ±0.04 | ns/op | 0.00 |
+| OrderBookBenchmark.bestBidAndAsk | bookType=TREE_MAP, liquidity=SPARSE | avgt | 0.95 | ±0.03 | ns/op | 0.00 |
+| OrderBookBenchmark.bestBidAndAsk | bookType=PRICE_LADDER, liquidity=DENSE | avgt | 0.93 | ±0.14 | ns/op | 0.00 |
+| OrderBookBenchmark.bestBidAndAsk | bookType=PRICE_LADDER, liquidity=SPARSE | avgt | 0.94 | ±0.07 | ns/op | 0.00 |
+| OrderBookBenchmark.cancel | bookType=TREE_MAP, liquidity=DENSE | avgt | 11.1 | ±0.29 | ns/op | 56.0 |
+| OrderBookBenchmark.cancel | bookType=TREE_MAP, liquidity=SPARSE | avgt | 11.3 | ±0.41 | ns/op | 55.8 |
+| OrderBookBenchmark.cancel | bookType=PRICE_LADDER, liquidity=DENSE | avgt | 9.94 | ±0.29 | ns/op | 32.0 |
+| OrderBookBenchmark.cancel | bookType=PRICE_LADDER, liquidity=SPARSE | avgt | 9.96 | ±0.37 | ns/op | 32.0 |
+| ProtocolBenchmark.decodeMarketData | - | avgt | 6.58 | ±0.22 | ns/op | 56.0 |
+| ProtocolBenchmark.decodeMarketDataDirect | - | avgt | 5.76 | ±0.44 | ns/op | 56.0 |
+| ProtocolBenchmark.encodeMarketData | - | avgt | 4.00 | ±0.04 | ns/op | 0.00 |
+| ProtocolBenchmark.encodeMarketDataDirect | - | avgt | 3.69 | ±0.03 | ns/op | 0.00 |
+| ProtocolBenchmark.encodeOrder | - | avgt | 4.39 | ±0.13 | ns/op | 0.00 |
+| ProtocolBenchmark.readSequenceOnly | - | avgt | 1.23 | ±0.01 | ns/op | 0.00 |
+| MatchingEngineBenchmark.processOrder | bookType=TREE_MAP, liquidity=DENSE | sample | 0.11 | ±0.10 | us/op | 57.1 |
+| MatchingEngineBenchmark.processOrder | bookType=TREE_MAP, liquidity=SPARSE | sample | 0.09 | ±0.01 | us/op | 97.2 |
+| MatchingEngineBenchmark.processOrder | bookType=PRICE_LADDER, liquidity=DENSE | sample | 0.07 | ±0.05 | us/op | 42.9 |
+| MatchingEngineBenchmark.processOrder | bookType=PRICE_LADDER, liquidity=SPARSE | sample | 0.19 | ±0.06 | us/op | 45.0 |
+
+| Benchmark | Params | p50 | p90 | p99 | p99.9 | p99.99 | max |
+|---|---|---:|---:|---:|---:|---:|---:|
+| MatchingEngineBenchmark.processOrder | bookType=TREE_MAP, liquidity=DENSE | 41 ns | 42 ns | 167 ns | 8,015 ns | 60,878 ns | 9,551,872 ns |
+| MatchingEngineBenchmark.processOrder | bookType=TREE_MAP, liquidity=SPARSE | 42 ns | 166 ns | 250 ns | 4,536 ns | 19,177 ns | 316,416 ns |
+| MatchingEngineBenchmark.processOrder | bookType=PRICE_LADDER, liquidity=DENSE | 42 ns | 83 ns | 167 ns | 3,916 ns | 26,943 ns | 3,801,088 ns |
+| MatchingEngineBenchmark.processOrder | bookType=PRICE_LADDER, liquidity=SPARSE | 42 ns | 166 ns | 1,500 ns | 9,456 ns | 96,070 ns | 3,342,336 ns |
+
+Compared with the first TreeMap measurements of section 1: `add` 29.2 → 26.4 ns, `cancel`
+13.2 → 11.1 ns, best bid/ask 7.79 → 0.95 ns, a 20-level sweep 2,033 → 1,301 ns, and the matching
+engine allocates 57 instead of 134 bytes per operation. The median latency of a matching-engine
+operation is 41 ns and the p99 167 ns on a dense book, with either implementation.
+
+Simulation of 10,000,000 market events after the optimisations (one run each, fresh JVM,
+checksum `f1b17434e5602ee7` in every row):
+
+| Mode | TreeMap book | Price ladder |
+|---|---:|---:|
+| single thread | 5.67 s | 4.04 s |
+| producer + engine thread (SPSC) | - | 4.58 s |
+| 2 engine threads | 3.42 s | 2.60 s |
+| 4 engine threads | 1.85 s | 2.10 s |
+| 8 engine threads | 2.86 s | 2.56 s |
+
+Four engine threads are three times faster than one. With eight, nine busy-spinning threads
+compete for 8 performance + 2 efficiency cores, and the single producer thread limits the run.
