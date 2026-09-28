@@ -61,11 +61,6 @@ public record SimulationConfig(
                 RiskLimits.defaults(), StrategyConfig.defaults(), 0);
     }
 
-    public SimulationConfig withEvents(long newEvents) {
-        return new SimulationConfig(seed, newEvents, instruments, participants, bookType, riskLimits, strategyConfig,
-                feedLossRate);
-    }
-
     public SimulationConfig withBookType(BookType newBookType) {
         return new SimulationConfig(seed, events, instruments, participants, newBookType, riskLimits, strategyConfig,
                 feedLossRate);

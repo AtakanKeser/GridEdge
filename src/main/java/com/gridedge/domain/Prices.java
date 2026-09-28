@@ -12,9 +12,6 @@ import java.math.BigDecimal;
  */
 public final class Prices {
 
-    /** Number of ticks in one euro (tick size = €0.01). */
-    public static final long TICKS_PER_EURO = 100;
-
     /**
      * Marker for "no price", for example the best bid of an empty book. Power prices can be
      * negative, so 0 or -1 cannot be used as a marker.
