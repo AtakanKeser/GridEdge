@@ -363,7 +363,7 @@ made the new map slower, and wall-clock A/B runs too noisy to trust.
 - a differential fuzz test that compares the two books after every one of 100,000 random operations;
 - exchange, risk, position, strategy and inventory tests on a real exchange and feed;
 - gateway tests for sequence gaps, stale feeds, buffering and snapshot recovery, and an engine test
-  that checks every local book against the exchange after thousands of random message losses;
+  that checks every local book against the exchange after dozens of random message losses;
 - determinism: same seed → same checksum, TreeMap = price ladder, replay = original run (also
   through the binary journal), pipeline and 1-64 engine threads = single thread;
 - a two-thread test that pushes 10 million messages through the SPSC ring buffer in order.
